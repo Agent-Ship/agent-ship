@@ -23,6 +23,17 @@ they were written before the project cut tagged releases.
 
 ## [Unreleased]
 
+### Added
+- **Continual learning from traces (`agentship learn`, `agentship.learning`).** Traces an agent
+  already exports could not be turned into anything that changed the agent. A new loop reads
+  OTLP/JSON trace exports back into `TraceView`, joins feedback into a content-addressed dataset,
+  registers candidate revisions that may change only `prompt`/`model`/`params`/`skills`, replays
+  the dataset against the active revision and the candidate, and gates the result
+  (no regressions, no pass-rate drop, optional cost ratio). Promotion requires a passing gate run
+  *and* a named human approval, writes the spec file, and is recorded in an append-only ledger
+  with one-command rollback. Kitaru (analysis, recorded-tool replay) and optimisers plug in
+  behind these seams. See ADR 0007 and the Continual learning capability page.
+
 ### Changed
 - **The project had two visual identities and no way to tell which was current.** `branding/`
   carried a logo set that nothing in the tree referenced by the same name the README used, the
