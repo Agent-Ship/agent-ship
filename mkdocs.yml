@@ -108,6 +108,7 @@ nav:
       - Durable resume: capabilities/durable-resume.md
       - Agent gateway / A2A: capabilities/agent-gateway-a2a.md
       - Verify & conformance: capabilities/verify-and-conformance.md
+      - Continual learning: capabilities/continual-learning.md
   - Decisions:
       - "0001 — Integrate, don't reinvent": decisions/0001-integrate-not-invent.md
       - "0002 — Plain StateGraph supervisor": decisions/0002-plain-stategraph-supervisor.md
@@ -115,6 +116,7 @@ nav:
       - "0004 — Consume langchain-mcp-adapters": decisions/0004-consume-langchain-mcp-adapters.md
       - "0005 — Lockstep versioning, tag-triggered releases": decisions/0005-lockstep-versioning-and-tag-triggered-releases.md
       - "0006 — Voice cascade behind one tiny seam": decisions/0006-voice-cascade-behind-one-tiny-seam.md
+      - "0007 — Continual learning from traces": decisions/0007-continual-learning-from-traces.md
   - Releasing: RELEASING.md
   - Changelog: CHANGELOG.md
 
