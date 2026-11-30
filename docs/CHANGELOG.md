@@ -23,7 +23,27 @@ they were written before the project cut tagged releases.
 
 ## [Unreleased]
 
+### Added
+- **Long-running agents: start a run in the background, stop it, resume it.** Every turn used to
+  live inside one HTTP request, so a long run held a connection open, died with any proxy timeout
+  or process restart, and could only be stopped by killing the process. `/v1/tasks` — until now a
+  skeleton that stored tasks and never ran them — is now an executor: `POST /v1/tasks` returns
+  `202` at once and a worker runs the turn; `GET /v1/tasks/{id}` shows its status; `:stop` stops
+  it after the step in flight (LangGraph's cooperative drain, so nothing is torn); `:resume`
+  continues a stopped, paused or failed task from its last checkpoint; `:cancel` ends it. Workers
+  hold tasks under a renewable lease, so a task whose worker is `SIGKILL`ed is resumed by another
+  once the lease lapses, and a worker shutting down drains its runs and requeues them for the next
+  worker. With `AGENT_SESSION_STORE_URI` set, tasks live in a new `agent_tasks` table claimed with
+  `FOR UPDATE SKIP LOCKED` (migration `0003_agent_tasks`); without it, in memory.
+  `AGENTSHIP_RUN_TASKS=0` keeps an API process from running tasks. The vendor-free half is
+  `agentship.stop.StopSignal` and `agentship.errors.RunStopped`. See
+  `docs/capabilities/long-running-agents.md` and ADR-0007. `agentship-langgraph` now needs
+  `langgraph>=1.2` (for `RunControl`).
+
 ### Changed
+- `TaskRef` gained `interrupt`, `error`, `attempts`, `created_at` and `updated_at`, and
+  `TaskStatus` gained `stopping`, `stopped` and `paused`. `:cancel` of a task that already
+  completed is now a 409 instead of overwriting its outcome.
 - **The project had two visual identities and no way to tell which was current.** `branding/`
   carried a logo set that nothing in the tree referenced by the same name the README used, the
   docs site was Material's stock teal with fonts fetched from Google, and Studio's tab icon was a

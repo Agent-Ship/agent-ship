@@ -86,6 +86,20 @@ def _create_tool_ledger_table(database_url: str) -> None:
     asyncio.run(create_ledger_table(database_url))
 
 
+def _create_tasks_table(database_url: str) -> None:
+    """Create the background-task table, idempotently.
+
+    ``/v1/tasks`` keeps each run's lifecycle — owner, status, the worker holding its lease — in
+    this table, so a run outlives the request that started it and the worker that ran it. Its
+    progress is the checkpoint thread, which ``0001`` already created.
+    """
+    import asyncio
+
+    from agentship_service.background import create_tasks_table
+
+    asyncio.run(create_tasks_table(database_url))
+
+
 #: Applied in ``version`` order by ``agentship db upgrade --allow-migrations``. Each entry is
 #: idempotent, so re-running the command is always safe.
 REGISTERED_MIGRATIONS: list[Migration] = [
@@ -98,5 +112,10 @@ REGISTERED_MIGRATIONS: list[Migration] = [
         version="0002_tool_idempotency_keys",
         description="Tool idempotency ledger (exactly-once side effects across a crash)",
         apply=_create_tool_ledger_table,
+    ),
+    Migration(
+        version="0003_agent_tasks",
+        description="Background task table (/v1/tasks: long runs, stop, resume)",
+        apply=_create_tasks_table,
     ),
 ]

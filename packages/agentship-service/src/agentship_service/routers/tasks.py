@@ -1,53 +1,29 @@
-"""The durable-task skeleton: enqueue, inspect, list, and cancel — tenant-scoped.
+"""Background tasks: start a long run, watch it, stop it, resume it — tenant-scoped.
 
-This is the ``/v1/tasks`` surface (the full executor lands in P11). It exists now to fix
-the tenant-isolation contract at a *store*: every task is stamped with the creating
-caller's tenant, and every read/mutate runs ``guard_tenant`` so one tenant can neither see
-nor cancel another's task — a cross-tenant read is hidden as 404, a cross-tenant write is a
-403. The backing store is an in-memory dict on the app; it does not execute the task yet.
+``POST /v1/tasks`` returns ``202`` with a ``pending`` handle and never waits for the turn; a
+:class:`~agentship_service.background.TaskWorker` runs it. ``GET /v1/tasks/{id}`` shows where it
+is. ``:stop`` asks the run to stop after the step it is in (its progress is already checkpointed);
+``:resume`` continues it from there; ``:cancel`` ends it for good.
+
+Tenant isolation is unchanged from the skeleton this replaces: every task is stamped with the
+creating caller's tenant and every read or write runs ``guard_tenant``, so another tenant's task is
+hidden as 404 on a read and refused as 403 on a write.
 """
 
 from __future__ import annotations
 
-import uuid
-
 from agentship.auth import authorize
 from agentship.context import Caller
+from agentship.errors import CapabilityError
 from agentship.tenancy import current_tenant_id, guard_tenant
-from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 
+from ..background import TERMINAL, TaskRecord, TaskStore, TaskWorker
 from ..middleware import get_caller
-from ..models.v1 import TaskCreateRequest, TaskRef
+from ..models.v1 import TaskCreateRequest, TaskRef, TaskResumeRequest
+from ._common import get_agents, resolve_agent
 
 router = APIRouter(prefix="/v1/tasks", tags=["tasks"])
-
-
-class TaskStore:
-    """An in-memory task store that stamps each task with its owning tenant.
-
-    Every entry records the tenant that created it; lookups return the owner so the route
-    can run :func:`guard_tenant` before exposing or mutating a task. Replaced by the durable
-    executor in P11 — the tenant-isolation contract it enforces does not change.
-    """
-
-    def __init__(self) -> None:
-        """Start empty."""
-        self._by_id: dict[str, tuple[str, TaskRef]] = {}
-
-    def create(self, tenant_id: str, ref: TaskRef) -> None:
-        """Store ``ref`` owned by ``tenant_id``."""
-        self._by_id[ref.id] = (tenant_id, ref)
-
-    def owner_and_ref(self, task_id: str) -> tuple[str, TaskRef]:
-        """Return ``(owner_tenant_id, ref)`` for a task, or raise 404 if unknown."""
-        entry = self._by_id.get(task_id)
-        if entry is None:
-            raise HTTPException(status_code=404, detail=f"no task {task_id!r}")
-        return entry
-
-    def for_tenant(self, tenant_id: str) -> list[TaskRef]:
-        """List the tasks owned by ``tenant_id`` (insertion order)."""
-        return [ref for owner, ref in self._by_id.values() if owner == tenant_id]
 
 
 def get_tasks(request: Request) -> TaskStore:
@@ -55,39 +31,62 @@ def get_tasks(request: Request) -> TaskStore:
     return request.app.state.tasks
 
 
-def _guarded_ref(store: TaskStore, task_id: str) -> TaskRef:
-    """Return a task only if the current tenant owns it, else raise a tenant violation.
+def _worker(request: Request) -> TaskWorker | None:
+    """The in-process worker, when the app runs one (its lifespan started it)."""
+    return getattr(request.app.state, "task_worker", None)
 
-    ``guard_tenant`` turns a cross-tenant read into 404 (a tenant cannot even learn the
-    task exists) and a cross-tenant write into 403, per the error model.
-    """
-    owner, ref = store.owner_and_ref(task_id)
-    guard_tenant(owner)
-    return ref
+
+def _ref(record: TaskRecord) -> TaskRef:
+    """The wire view of a task row — never its owner's identity or scopes."""
+    return TaskRef(
+        id=record.id,
+        status=record.status,
+        agent=record.agent,
+        session_id=record.session_id,
+        resume_token=record.resume_token,
+        result=record.result,
+        interrupt=record.interrupt,
+        error=record.error,
+        attempts=record.attempts,
+        created_at=record.created_at,
+        updated_at=record.updated_at,
+    )
+
+
+async def _guarded(store: TaskStore, task_id: str) -> TaskRecord:
+    """Return a task only if the current tenant owns it (404 if unknown, tenant rules otherwise)."""
+    record = await store.get(task_id)
+    if record is None:
+        raise HTTPException(status_code=404, detail=f"no task {task_id!r}")
+    guard_tenant(record.tenant_id)
+    return record
+
+
+def _conflict(record: TaskRecord, verb: str) -> HTTPException:
+    return HTTPException(
+        status_code=409, detail=f"task {record.id!r} is {record.status}; it cannot be {verb}"
+    )
 
 
 @router.post("", response_model=TaskRef, status_code=status.HTTP_202_ACCEPTED)
 async def create_task(
     body: TaskCreateRequest,
-    response: Response,
+    request: Request,
     caller: Caller = Depends(get_caller),
     store: TaskStore = Depends(get_tasks),
 ) -> TaskRef:
-    """Enqueue a task for the caller's tenant and return its handle (202 Accepted).
+    """Enqueue a background run for the caller's tenant and return its handle (202 Accepted).
 
-    Requires ``agent:{agent}:invoke`` on the target agent — enqueuing a run is an
-    invocation. The task is owned by the caller's bound tenant; no client-supplied tenant
-    can widen that. Execution is deferred to the P11 executor, so it starts as ``pending``.
+    Requires ``agent:{agent}:invoke`` — enqueuing a run is an invocation. The task runs as the
+    caller who created it; no client-supplied identity can widen that.
     """
     authorize(caller, agent=body.agent, verb="invoke")
-    ref = TaskRef(
-        id=uuid.uuid4().hex,
-        status="pending",
-        agent=body.agent,
-        session_id=body.session_id,
-    )
-    store.create(current_tenant_id(), ref)
-    return ref
+    record = TaskRecord.new(caller, body.agent, body.input, body.session_id)
+    record.tenant_id = current_tenant_id()
+    await store.create(record)
+    if (worker := _worker(request)) is not None:
+        worker.wake()
+    return _ref(record)
 
 
 @router.get("", response_model=list[TaskRef])
@@ -96,7 +95,7 @@ async def list_tasks(
     store: TaskStore = Depends(get_tasks),
 ) -> list[TaskRef]:
     """List the tasks owned by the caller's tenant (never another tenant's)."""
-    return store.for_tenant(current_tenant_id())
+    return [_ref(r) for r in await store.for_tenant(current_tenant_id())]
 
 
 @router.get("/{task_id}", response_model=TaskRef)
@@ -106,16 +105,79 @@ async def get_task(
     store: TaskStore = Depends(get_tasks),
 ) -> TaskRef:
     """Return one task the caller's tenant owns (404 if unknown or owned by another tenant)."""
-    return _guarded_ref(store, task_id)
+    return _ref(await _guarded(store, task_id))
+
+
+@router.post("/{task_id}:stop", response_model=TaskRef)
+async def stop_task(
+    task_id: str,
+    request: Request,
+    caller: Caller = Depends(get_caller),
+    store: TaskStore = Depends(get_tasks),
+) -> TaskRef:
+    """Stop a task after the step it is running; ``:resume`` continues it from there.
+
+    A pending task stops at once. A running one moves to ``stopping`` and becomes ``stopped`` when
+    its worker reaches the next step boundary — the step in flight is finished and checkpointed,
+    never torn in half. 409 for a task that has already ended.
+    """
+    record = await _guarded(store, task_id)
+    authorize(caller, agent=record.agent, verb="invoke")
+    updated = await store.request_stop(task_id)
+    if updated is None:
+        raise _conflict(record, "stopped")
+    if (worker := _worker(request)) is not None:
+        worker.notify_stop(task_id)
+    return _ref(updated)
+
+
+@router.post("/{task_id}:resume", response_model=TaskRef, status_code=status.HTTP_202_ACCEPTED)
+async def resume_task(
+    task_id: str,
+    request: Request,
+    body: TaskResumeRequest | None = None,
+    caller: Caller = Depends(get_caller),
+    store: TaskStore = Depends(get_tasks),
+) -> TaskRef:
+    """Queue a stopped, paused or failed task to continue from its last checkpoint (202).
+
+    Only a ``durability: checkpoint`` agent has a checkpoint to continue from; any other is a 400,
+    never a silent restart from the top.
+    """
+    record = await _guarded(store, task_id)
+    authorize(caller, agent=record.agent, verb="invoke")
+    agent = resolve_agent(get_agents(request), record.agent)
+    if agent.spec.durability == "none":
+        raise CapabilityError(
+            f"agent {record.agent!r} does not declare `durability: checkpoint`, so its tasks "
+            f"cannot be resumed"
+        )
+    updated = await store.request_resume(task_id, body.resume_value if body else None)
+    if updated is None:
+        raise _conflict(record, "resumed")
+    if (worker := _worker(request)) is not None:
+        worker.wake()
+    return _ref(updated)
 
 
 @router.post("/{task_id}:cancel", response_model=TaskRef)
 async def cancel_task(
     task_id: str,
+    request: Request,
     _caller: Caller = Depends(get_caller),
     store: TaskStore = Depends(get_tasks),
 ) -> TaskRef:
-    """Cancel a task the caller's tenant owns (403 if it belongs to another tenant)."""
-    ref = _guarded_ref(store, task_id)
-    ref.status = "cancelled"
-    return ref
+    """Cancel a task for good (403 if it belongs to another tenant, 409 if it already ended).
+
+    A running task is stopped at its next step boundary, like ``:stop``, but ends ``cancelled``
+    and cannot be resumed.
+    """
+    record = await _guarded(store, task_id)
+    if record.status in TERMINAL:
+        raise _conflict(record, "cancelled")
+    updated = await store.request_stop(task_id, cancel=True) or await store.cancel_idle(task_id)
+    if updated is None:
+        raise _conflict(record, "cancelled")
+    if updated.status == "stopping" and (worker := _worker(request)) is not None:
+        worker.notify_stop(task_id)
+    return _ref(updated)
