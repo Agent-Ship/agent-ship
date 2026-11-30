@@ -60,6 +60,19 @@ class ResumeError(AgentShipError):
     """
 
 
+class RunStopped(AgentShipError):
+    """A run stopped at a safe boundary because a :class:`~agentship.stop.StopSignal` asked it to.
+
+    Not a failure: the steps that finished are checkpointed, and ``agent.resume(session_id=...)``
+    continues from the last one. :attr:`reason` says who asked (``"stop"``, ``"shutdown"``, …).
+    """
+
+    def __init__(self, message: str, *, reason: str | None = None) -> None:
+        """Carry the human message and the reason the stop was requested."""
+        super().__init__(message)
+        self.reason = reason
+
+
 class AuthError(AgentShipError):
     """A request could not be authenticated (missing, malformed, or invalid credentials).
 
