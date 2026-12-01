@@ -84,9 +84,9 @@ async def _prove_streaming(agent: RunnableAgent | None) -> None:
         f"engine {agent.spec.engine!r} did not terminate the stream with a `done` event "
         f"(got {events[-1].type!r})"
     )
-    assert (
-        sum(1 for e in events if e.type == "done") == 1
-    ), f"engine {agent.spec.engine!r} emitted more than one terminal `done` event"
+    assert sum(1 for e in events if e.type == "done") == 1, (
+        f"engine {agent.spec.engine!r} emitted more than one terminal `done` event"
+    )
 
 
 async def _prove_structured_output(agent: RunnableAgent | None) -> None:
