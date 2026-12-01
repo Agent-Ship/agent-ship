@@ -23,6 +23,20 @@ they were written before the project cut tagged releases.
 
 ## [Unreleased]
 
+### Added
+- **Agents can run the code they write somewhere other than their own process.** A `sandbox:`
+  block on an agent's spec binds `run_python` (and optionally `run_shell`) tools that execute in a
+  fresh, locked-down `docker run --rm` per call — under gVisor's `runsc` by default, with no
+  network, a read-only root, all capabilities dropped, the `nobody` user and pids/memory/CPU
+  limits, killed at `timeout_s`. `isolation:` is the minimum the agent accepts
+  (`process` < `container` < `gvisor` < `microvm`) and the build fails if the backend provides
+  less. In a team each member that runs code declares its own sandbox; a supervisor cannot. New:
+  `agentship.sandbox` (`Sandbox`, `build_sandbox`, `sandbox_tools`, the `agentship.sandboxes`
+  entry-point group), `SandboxSpec`, `EngineCapabilities.sandbox` (declared by LangGraph) and a
+  `sandbox` conformance row. A `subprocess` backend (`isolation: process`) covers offline tests.
+  See [Sandboxes](capabilities/sandboxes.md) and
+  [ADR 0009](decisions/0009-agent-sandboxes-on-gvisor.md).
+
 ### Changed
 - **The project had two visual identities and no way to tell which was current.** `branding/`
   carried a logo set that nothing in the tree referenced by the same name the README used, the

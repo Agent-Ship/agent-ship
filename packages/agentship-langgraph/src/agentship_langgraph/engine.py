@@ -22,7 +22,7 @@ from __future__ import annotations
 import logging
 import os
 from collections.abc import AsyncIterator
-from typing import TYPE_CHECKING, Annotated, Any, ClassVar
+from typing import TYPE_CHECKING, Annotated, Any, ClassVar, TypedDict
 
 from agentship.engines.base import Engine, EngineCapabilities, Event, Result, ResumeToken
 from agentship.errors import CapabilityError, ResumeError
@@ -39,7 +39,6 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.graph.message import add_messages
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import Command
-from typing_extensions import TypedDict
 
 from . import models
 from .agent import LangGraphAgent
@@ -279,6 +278,7 @@ class LangGraphEngine(Engine):
         multi_agent=True,
         tool_calling=True,
         hitl="interrupt",
+        sandbox=True,
     )
 
     def build(self, spec: AgentSpec, authored: object = None) -> _CompiledAgent:
@@ -418,6 +418,9 @@ class LangGraphEngine(Engine):
         appended — an MCP tool and a native tool are indistinguishable to the graph. Finally, when
         ``spec.allowed_tools`` is set, the combined list is filtered to those names (the guard
         against many MCP servers flooding the model with tools).
+
+        A ``spec.sandbox`` block adds ``run_python`` / ``run_shell`` tools that execute in the
+        agent's own sandbox (ADR 0009), built — and gated on its isolation — here at build time.
         """
         from agentship.tools import resolve_tool
 
@@ -430,6 +433,15 @@ class LangGraphEngine(Engine):
             to_langchain_tool(resolve_tool(ref), confirm_writes=confirm)
             for ref in (spec.tools or [])
         ]
+        if spec.sandbox is not None:
+            from agentship.sandbox import build_sandbox, sandbox_tools
+
+            # One sandbox per agent: a team's members each get their own, so one member's code can
+            # never reach another's. Each call inside it still starts from a fresh environment.
+            sandbox = build_sandbox(spec.sandbox, agent=spec.name)
+            tools += [
+                to_langchain_tool(tool, confirm_writes=confirm) for tool in sandbox_tools(sandbox)
+            ]
         if spec.mcp:
             from .mcp import discover_mcp_tools_sync
 
