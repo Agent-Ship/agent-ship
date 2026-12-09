@@ -24,6 +24,11 @@ they were written before the project cut tagged releases.
 ## [Unreleased]
 
 ### Added
+- **Core Helm chart for self-hosted Kubernetes (`deploy/charts/agentship`).** Deploys the
+  AgentShip API Deployment, optional background-task worker Deployment (`AGENTSHIP_RUN_TASKS`),
+  Service, liveness/readiness probes, inline agent ConfigMap, Secret/existingSecret wiring, and
+  optional `/data` PVC under non-root read-only-rootfs security contexts — with zero cloud vendor
+  dependencies.
 - **Multi-arch container image publishing to GHCR on `v*` tags.** `.github/workflows/container.yml`
   builds and pushes `ghcr.io/agent-ship/agent-ship` for `linux/amd64` and `linux/arm64` on release
   tags (and dry-run builds `linux/amd64` on PRs touching `Dockerfile` or `packages/`). `Dockerfile`
