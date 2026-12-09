@@ -87,12 +87,18 @@ metrics:
     interval: 15s
     additionalLabels: {}
 
+# Optional kagent BYO (Bring Your Own Agent) CR (requires kagent controller).
+# Exposes AgentShip's A2A endpoint, /readyz probe, and /data state volume to kagent.
+kagent:
+  enabled: false
+  description: "AgentShip self-hosted declarative agent runtime"
+
 env: []
 envFrom: []
 
 probes:
   livenessPath: /healthz
-  readinessPath: /healthz
+  readinessPath: /readyz
   initialDelaySeconds: 10
   periodSeconds: 15
   timeoutSeconds: 5

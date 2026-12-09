@@ -32,6 +32,7 @@ _DEFAULT_PUBLIC_PATHS = frozenset(
     {
         "/",
         "/healthz",
+        "/readyz",
         "/openapi.json",
         "/docs",
         "/redoc",

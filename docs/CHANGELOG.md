@@ -24,6 +24,11 @@ they were written before the project cut tagged releases.
 ## [Unreleased]
 
 ### Added
+- **Public `GET /readyz` probe and kagent BYO agent contract.** `agentship-service` now serves
+  an unauthenticated `GET /readyz` readiness probe verifying the loaded agent registry and
+  `AGENTSHIP_DATA_DIR` writability (returning `503` when unwritable). The Helm chart points
+  readiness probes at `/readyz` by default and adds an opt-in `kagent.dev/v1alpha1` BYO `Agent`
+  template (`kagent.enabled=true`).
 - **Generic `otlp` exporter, in-cluster OpenTelemetry Collector, and Prometheus `ServiceMonitor`.**
   `agentship-observability` now registers an `"otlp"` exporter reading standard
   `OTEL_EXPORTER_OTLP_ENDPOINT` / `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` / `OTEL_EXPORTER_OTLP_HEADERS`
