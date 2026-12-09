@@ -227,6 +227,8 @@ class RunnableAgent:
                     for mw in pipeline:
                         await mw.on_request(ctx)
                     result = await self.engine.run(self.compiled, ctx.input_text, ctx)
+                    if ctx.a2ui_messages and not result.a2ui:
+                        result = result.model_copy(update={"a2ui": list(ctx.a2ui_messages)})
                     for mw in reversed(pipeline):
                         result = await mw.on_response(ctx, result)
                 except BaseException as exc:

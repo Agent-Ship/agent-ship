@@ -23,6 +23,12 @@ they were written before the project cut tagged releases.
 
 ## [Unreleased]
 
+### Added
+- **A2UI 1.0 output channel in core and LangGraph (`a2ui: true`).** Agents can now opt into
+  emitting validated A2UI 1.0 UI envelopes (`createSurface`, `updateComponents`,
+  `updateDataModel`, `deleteSurface`) out-of-band via the `emit_a2ui` tool, carried on
+  `Result.a2ui` and streamed `Event(type="a2ui")` frames while keeping prose replies free of JSON.
+
 ### Changed
 - **The project had two visual identities and no way to tell which was current.** `branding/`
   carried a logo set that nothing in the tree referenced by the same name the README used, the

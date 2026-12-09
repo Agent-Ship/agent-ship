@@ -173,6 +173,7 @@ class Result(BaseModel):
     model_config = {"arbitrary_types_allowed": True}
 
     output: Any = None
+    a2ui: list[dict[str, Any]] = Field(default_factory=list)
     resume_token: ResumeToken | None = None
     interrupt: dict | None = None
 

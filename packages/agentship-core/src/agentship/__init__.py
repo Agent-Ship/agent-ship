@@ -7,6 +7,7 @@ the identity backbone, the runtime, and the error taxonomy.
 
 from __future__ import annotations
 
+from .a2ui import A2UIMessage, emit_a2ui
 from .context import Caller, RunContext, RunMode, get_run_context
 from .engines.base import Engine, EngineCapabilities, Event, Result, ResumeToken
 from .errors import (
@@ -26,6 +27,8 @@ from .spec import AgentSpec, MemberSpec, ModelParams, ObservabilitySpec, load_sp
 
 __all__ = [
     "AgentSpec",
+    "A2UIMessage",
+    "emit_a2ui",
     "MemberSpec",
     "ModelParams",
     "ObservabilitySpec",

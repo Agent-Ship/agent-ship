@@ -32,9 +32,12 @@ def build_single(spec: AgentSpec):
 
     def build_graph(model: BaseChatModel, tools: list[BaseTool]) -> CompiledStateGraph:
         """Build the prebuilt ReAct graph over the model, tools, and skill-augmented prompt."""
+        from agentship.a2ui import A2UI_SYSTEM_PROMPT
         from agentship.skills import render_agent_prompt
 
         prompt = render_agent_prompt(spec.prompt, spec.skills)
+        if spec.a2ui:
+            prompt = f"{prompt}\n\n{A2UI_SYSTEM_PROMPT}" if prompt else A2UI_SYSTEM_PROMPT
         return create_react_agent(model, tools=tools, prompt=prompt)
 
     return build_graph
