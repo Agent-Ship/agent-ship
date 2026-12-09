@@ -24,6 +24,13 @@ they were written before the project cut tagged releases.
 ## [Unreleased]
 
 ### Added
+- **Promotion needs a passing gate run *and* a named human approval (`EvolutionStore`).**
+  Revisions and an append-only ledger live in plain files. `approve` is refused without a
+  passing gate run against the currently active revision; `promote` is refused without an
+  approval after that run, can rewrite the agent's spec YAML, and voids older gate runs;
+  `rollback` restores the previous revision.
+
+### Added
 - **A candidate is measured against the baseline before anyone is asked to promote it.**
   `evaluate` replays a dataset through the real runtime (cost read from the same span
   attributes production carries; a crash counts as a failure), and `compare` applies a

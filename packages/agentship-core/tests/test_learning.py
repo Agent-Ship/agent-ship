@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import pytest
-from agentship.errors import SpecError
+import yaml
+from agentship.errors import AgentShipError, SpecError
 from agentship.learning import (
     Dataset,
+    EvolutionStore,
     Example,
     Feedback,
     GatePolicy,
@@ -203,3 +205,75 @@ async def test_gate_blocks_regressions_and_cost_and_passes_improvements():
             runner=runner,
         )
         compare(other, fixes, GatePolicy())
+
+
+async def test_store_requires_gate_then_human_approval_then_promotes(tmp_path):
+    store = EvolutionStore(tmp_path / "evo")
+    base_spec = AgentSpec(name="helper", engine="echo", prompt="old")
+    base = store.bootstrap(base_spec, by="ci")
+    assert store.active("helper") == base
+    assert store.bootstrap(base_spec, by="ci") == base
+
+    cand_spec = apply_overlay(base_spec, {"prompt": "new"})
+    cand = store.propose(cand_spec, parent=base, by="ci", rationale="clearer", overlay={"x": 1})
+    with pytest.raises(AgentShipError, match="not been evaluated"):
+        store.approve("helper", cand, by="harshul")
+
+    ds = _dataset()
+    b = await evaluate(store.spec("helper", base), ds, revision=base)
+    c = await evaluate(store.spec("helper", cand), ds, revision=cand)
+
+    failing = compare(b, c, GatePolicy(min_pass_rate_delta=0.5))
+    store.record_evaluation("helper", cand, baseline=base, decision=failing, by="ci")
+    with pytest.raises(AgentShipError, match="failed its gate"):
+        store.approve("helper", cand, by="harshul")
+
+    store.record_evaluation(
+        "helper", cand, baseline=base, decision=compare(b, c, GatePolicy()), by="ci"
+    )
+    with pytest.raises(AgentShipError, match="no human approval"):
+        store.promote("helper", cand, by="ci")
+    with pytest.raises(AgentShipError, match="name the person"):
+        store.approve("helper", cand, by=" ")
+    store.approve("helper", cand, by="harshul", note="lgtm")
+
+    target = tmp_path / "helper.yaml"
+    event = store.promote("helper", cand, by="ci", write_to=target)
+    assert event.parent == base and event.data["approved_by"] == "harshul"
+    assert store.active("helper") == cand
+    assert AgentSpec(**yaml.safe_load(target.read_text())).prompt == "new"
+
+    store.rollback("helper", by="harshul", write_to=target)
+    assert store.active("helper") == base
+    assert AgentSpec(**yaml.safe_load(target.read_text())).prompt == "old"
+    assert [e.event for e in store.history("helper")] == [
+        "proposed",
+        "promoted",
+        "proposed",
+        "evaluated",
+        "evaluated",
+        "approved",
+        "promoted",
+        "rolled_back",
+    ]
+
+
+async def test_a_promotion_invalidates_older_gate_runs(tmp_path):
+    store = EvolutionStore(tmp_path)
+    base_spec = AgentSpec(name="helper", engine="echo", prompt="old")
+    base = store.bootstrap(base_spec, by="ci")
+    one = store.propose(apply_overlay(base_spec, {"prompt": "1"}), parent=base, by="ci")
+    two = store.propose(apply_overlay(base_spec, {"prompt": "2"}), parent=base, by="ci")
+    ds = _dataset()
+    b = await evaluate(store.spec("helper", base), ds, revision=base)
+    for rev in (one, two):
+        report = await evaluate(store.spec("helper", rev), ds, revision=rev)
+        store.record_evaluation(
+            "helper", rev, baseline=base, decision=compare(b, report, GatePolicy()), by="ci"
+        )
+        store.approve("helper", rev, by="harshul")
+    store.promote("helper", one, by="ci")
+    with pytest.raises(AgentShipError, match="evaluate it again"):
+        store.promote("helper", two, by="ci")
+    with pytest.raises(AgentShipError, match="no revision"):
+        store.spec("helper", "deadbeef0000")

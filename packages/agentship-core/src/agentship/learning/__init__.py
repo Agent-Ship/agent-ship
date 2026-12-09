@@ -18,17 +18,20 @@ from .candidates import TUNABLE_FIELDS, apply_overlay, revision_id
 from .dataset import Dataset, Example, Feedback, examples_from_traces, load_feedback
 from .evaluate import EvalReport, ExampleResult, contains_expected, evaluate
 from .gate import GateDecision, GatePolicy, compare
+from .registry import EvolutionStore, LedgerEvent
 from .traces import RecordedTrace, read_otlp_json
 
 __all__ = [
     "TUNABLE_FIELDS",
     "Dataset",
     "EvalReport",
+    "EvolutionStore",
     "Example",
     "ExampleResult",
     "Feedback",
     "GateDecision",
     "GatePolicy",
+    "LedgerEvent",
     "RecordedTrace",
     "apply_overlay",
     "compare",
