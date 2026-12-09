@@ -9,7 +9,14 @@ from pathlib import Path
 
 import click
 from agentship.errors import AgentShipError
-from agentship.eval import Scorer, load_dataset, resolve_scorer, run_eval
+from agentship.eval import (
+    Scorer,
+    load_dataset,
+    load_variants,
+    resolve_scorer,
+    run_eval,
+    run_experiment,
+)
 from agentship.spec import load_spec
 
 
@@ -51,6 +58,13 @@ def _build_scorers(names: tuple[str, ...], judge_spec_path: str | None) -> list[
     help="Agent spec YAML used as the judge when --scorer llm_judge is enabled.",
 )
 @click.option(
+    "--variants",
+    "variants_path",
+    default=None,
+    type=click.Path(dir_okay=False),
+    help="YAML file of variant overrides to compare against the baseline spec.",
+)
+@click.option(
     "--min-pass-rate",
     "min_pass_rate",
     type=float,
@@ -85,6 +99,7 @@ def eval_cmd(
     dataset_path: str,
     scorer_names: tuple[str, ...],
     judge_spec_path: str | None,
+    variants_path: str | None,
     min_pass_rate: float | None,
     output_format: str,
     output_path: str | None,
@@ -102,7 +117,16 @@ def eval_cmd(
         spec = load_spec(spec_file)
         dataset = load_dataset(dataset_path)
         scorers = _build_scorers(scorer_names or ("contains",), judge_spec_path)
-        report = asyncio.run(run_eval(spec, dataset, scorers=scorers))
+
+        if variants_path is not None:
+            variants = load_variants(variants_path)
+            report = asyncio.run(run_experiment(spec, dataset, variants, scorers=scorers))
+            gate_reports = [("baseline", report.baseline)] + [
+                (v.name, v.report) for v in report.variants
+            ]
+        else:
+            report = asyncio.run(run_eval(spec, dataset, scorers=scorers))
+            gate_reports = [(spec.name, report)]
 
         payload = json.dumps(report.to_dict(), indent=2)
         if output_path:
@@ -113,13 +137,19 @@ def eval_cmd(
         else:
             click.echo(report.format_table())
 
-        if min_pass_rate is not None and not report.passed_threshold(min_pass_rate):
-            click.echo(
-                f"Eval gate failed: pass rate {report.pass_rate * 100:.1f}% "
-                f"< required {min_pass_rate * 100:.1f}%",
-                err=True,
-            )
-            sys.exit(1)
+        if min_pass_rate is not None:
+            failed = [
+                (label, r.pass_rate)
+                for label, r in gate_reports
+                if not r.passed_threshold(min_pass_rate)
+            ]
+            if failed:
+                detail = ", ".join(f"{label}={rate * 100:.1f}%" for label, rate in failed)
+                click.echo(
+                    f"Eval gate failed ({detail} < required {min_pass_rate * 100:.1f}%)",
+                    err=True,
+                )
+                sys.exit(1)
     except click.ClickException:
         raise
     except AgentShipError as exc:

@@ -24,6 +24,10 @@ they were written before the project cut tagged releases.
 ## [Unreleased]
 
 ### Added
+- **Baseline-vs-variant experiments (`agentship.eval.experiment` & `agentship eval --variants`).**
+  Compare prompt, model, `ModelParams`, and multi-agent `members` overrides against a baseline spec
+  on the same dataset (offline on `echo` or any engine), reporting pass-rate/cost/latency deltas
+  and per-case improvements/regressions.
 - **`agentship eval` CLI command (`agentship-cli`).** Runs any agent YAML spec against a `.jsonl`
   or `.yaml` dataset offline or in CI with `--scorer`, `--judge-spec`, `--format table|json`,
   `--output`, and `--min-pass-rate` exit-code gating.

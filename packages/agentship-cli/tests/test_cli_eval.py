@@ -117,3 +117,31 @@ def test_eval_cli_multiple_scorers_and_errors(tmp_path: Path) -> None:
     )
     assert missing_ds.exit_code == 1
     assert "dataset not found" in missing_ds.output
+
+
+def test_eval_cli_variants_experiment(tmp_path: Path) -> None:
+    spec = _write_echo_spec(tmp_path)
+    dataset = _write_dataset(tmp_path)
+    variants_file = tmp_path / "variants.yaml"
+    variants_file.write_text(
+        "variants:\n  - name: concise\n    prompt: Be concise.\n",
+        encoding="utf-8",
+    )
+    res = CliRunner().invoke(
+        main,
+        [
+            "eval",
+            str(spec),
+            "--dataset",
+            str(dataset),
+            "--variants",
+            str(variants_file),
+            "--format",
+            "json",
+        ],
+    )
+    assert res.exit_code == 0, res.output
+    data = json.loads(res.output)
+    assert data["baseline"]["passed_count"] == 2
+    assert data["variants"][0]["name"] == "concise"
+    assert data["variants"][0]["pass_rate_delta"] == 0.0
