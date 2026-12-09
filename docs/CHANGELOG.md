@@ -24,6 +24,10 @@ they were written before the project cut tagged releases.
 ## [Unreleased]
 
 ### Added
+- **Built-in eval scorers and LLM-judge hook (`agentship.eval.scorers`).** Adds `exact`, `regex`,
+  `json_fields` (supporting raw or markdown-fenced JSON), and `llm_judge` (accepting either a
+  sync/async callable or a judge `AgentSpec` run through `build_agent`, failing closed on
+  unparseable output).
 - **Offline evaluation dataset and runner (`agentship.eval`).** Adds immutable, content-addressed
   datasets (`.jsonl` and `.yaml`), an offline runner (`run_eval`) backed by `build_agent` +
   `RecordingObserver` (working on `echo` and fake providers with zero new kernel dependencies),
