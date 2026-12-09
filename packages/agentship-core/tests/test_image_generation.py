@@ -1,12 +1,15 @@
-"""Image generation: the model port, the registry, and sinks."""
+"""Image generation: the model port, the registry, sinks, the traced helper, and LiteLLM."""
 
 from __future__ import annotations
 
+import base64
+import json
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from types import SimpleNamespace
 
 import pytest
-from agentship.context import RunContext
+from agentship.context import Caller, RunContext, current_run
 from agentship.errors import SpecError
 from agentship.media import (
     IMAGE_MODELS,
@@ -14,13 +17,17 @@ from agentship.media import (
     FileImageSink,
     GeneratedImage,
     HttpUploadSink,
+    ImageModel,
     ImageSinkError,
     StoredImage,
+    generate_images,
     get_default_image_sink,
     resolve_image_model,
     set_default_image_sink,
 )
 from agentship.media.image import parse_size, sniff_image, solid_png
+from agentship.observability import RecordingObserver, SpanKind, current_observer
+from agentship.observability import semconv as sc
 
 
 class MemorySink:
@@ -38,6 +45,35 @@ class MemorySink:
             width=image.width,
             height=image.height,
         )
+
+
+class RevisingModel(ImageModel):
+    """Returns one image whose prompt the 'provider' rewrote, at a known cost."""
+
+    model_id = "test/revising"
+
+    async def generate(
+        self, prompt, *, size=None, n=1, negative_prompt=None, style=None, seed=None
+    ):
+        return [
+            GeneratedImage(
+                data=solid_png(4, 4, (1, 2, 3)),
+                mime="image/png",
+                model=self.model_id,
+                prompt=prompt,
+                width=4,
+                height=4,
+                revised_prompt="a clearer prompt",
+                cost_usd=0.04,
+            )
+        ]
+
+
+class FailingModel(ImageModel):
+    model_id = "test/failing"
+
+    async def generate(self, prompt, **_):
+        raise RuntimeError("provider down")
 
 
 @pytest.fixture(autouse=True)
@@ -84,9 +120,11 @@ def test_fake_provider_is_registered_and_resolves() -> None:
     assert model.provider == "fake"
 
 
-def test_unregistered_provider_is_a_spec_error() -> None:
-    with pytest.raises(SpecError, match="no image model provider registered for 'acme'"):
-        resolve_image_model("acme/v1")
+def test_unregistered_provider_falls_back_to_litellm() -> None:
+    from agentship.media.litellm_image import LiteLLMImageModel
+
+    model = resolve_image_model("openai/gpt-image-1")
+    assert isinstance(model, LiteLLMImageModel) and model.provider == "openai"
 
 
 def test_instance_passes_through_and_bare_name_is_rejected() -> None:
@@ -191,3 +229,114 @@ async def test_http_sink_wraps_connection_errors() -> None:
     [image] = await FakeImageModel().generate("plank")
     with pytest.raises(ImageSinkError, match="failed"):
         await HttpUploadSink("http://127.0.0.1:9/nowhere", timeout=2).store(image, None)
+
+
+# --- generate_images: tracing and run context ----------------------------------------------------
+
+
+def _image_span(observer: RecordingObserver):
+    [span] = [s for s in observer.trace_view().spans() if s.name == sc.SPAN_IMAGE_GENERATE]
+    return span
+
+
+async def test_generate_images_traces_without_content_by_default() -> None:
+    observer = RecordingObserver()
+    token = current_observer.set(observer)
+    try:
+        stored = await generate_images(
+            "a secret prompt", model=RevisingModel(), sink=MemorySink(), size="4x4"
+        )
+    finally:
+        current_observer.reset(token)
+    span = _image_span(observer)
+    assert span.kind == SpanKind.LLM
+    assert span.attrs[sc.GEN_AI_REQUEST_MODEL] == "test/revising"
+    assert span.attrs[sc.GEN_AI_SYSTEM] == "test"
+    assert span.attrs[sc.AS_IMAGE_SIZE] == "4x4"
+    assert span.attrs[sc.AS_IMAGE_COUNT] == 1
+    assert span.attrs[sc.AS_COST_USD] == pytest.approx(0.04)
+    assert span.attrs[sc.AS_LATENCY_MS] >= 0
+    assert span.attrs[sc.AS_IMAGE_ASSET_IDS] == ["asset-1"]
+    assert "a secret prompt" not in json.dumps(span.attrs, default=str)
+    assert stored[0].revised_prompt == "a clearer prompt"
+
+
+async def test_generate_images_records_prompt_only_with_capture_content() -> None:
+    observer = RecordingObserver(capture_content=True)
+    token = current_observer.set(observer)
+    try:
+        await generate_images("a visible prompt", model="fake/x", sink=MemorySink())
+    finally:
+        current_observer.reset(token)
+    span = _image_span(observer)
+    assert span.attrs[sc.OI_INPUT_VALUE] == "a visible prompt"
+    image_b64 = base64.b64encode(solid_png(64, 64, (0, 0, 0))).decode()[:40]
+    assert image_b64 not in json.dumps(span.attrs, default=str)
+
+
+async def test_generate_images_hands_the_run_context_to_the_sink() -> None:
+    sink = MemorySink()
+    run = RunContext(
+        caller=Caller(user_id="u-1", tenant_id="t-1"),
+        session_id="s-1",
+        run_id="r-1",
+        agent_name="a",
+    )
+    token = current_run.set(run)
+    try:
+        await generate_images("x", model="fake/x", sink=sink)
+    finally:
+        current_run.reset(token)
+    [(_, seen)] = sink.stored
+    assert seen is run and seen.user_id == "u-1"
+
+
+async def test_generate_images_marks_span_error_on_provider_failure() -> None:
+    observer = RecordingObserver()
+    token = current_observer.set(observer)
+    try:
+        with pytest.raises(RuntimeError):
+            await generate_images("x", model=FailingModel(), sink=MemorySink())
+    finally:
+        current_observer.reset(token)
+    assert _image_span(observer).status == "error"
+
+
+# --- LiteLLM provider mapping (no network) --------------------------------------------------------
+
+
+async def test_litellm_model_maps_request_and_decodes_response(monkeypatch) -> None:
+    import litellm
+    from agentship.media.litellm_image import LiteLLMImageModel
+
+    png = solid_png(24, 12, (9, 9, 9))
+    seen: dict = {}
+
+    async def fake_aimage_generation(**kwargs):
+        seen.update(kwargs)
+        response = SimpleNamespace(
+            data=[
+                SimpleNamespace(
+                    b64_json=base64.b64encode(png).decode(), url=None, revised_prompt="r"
+                )
+            ],
+            output_format="png",
+            _hidden_params={"response_cost": 0.08},
+        )
+        return response
+
+    monkeypatch.setattr(litellm, "aimage_generation", fake_aimage_generation)
+    model = LiteLLMImageModel("openai/gpt-image-1", quality="low")
+    [image] = await model.generate("deadlift", size="1024x1024", negative_prompt="text", seed=7)
+    assert seen["model"] == "openai/gpt-image-1"
+    assert seen["prompt"] == "deadlift\n\nAvoid: text"
+    assert seen["size"] == "1024x1024" and seen["quality"] == "low"
+    assert "seed" not in seen  # the OpenAI images endpoint rejects it
+    assert seen["drop_params"] is True and "style" not in seen
+    assert image.data == png and image.mime == "image/png"
+    assert (image.width, image.height) == (24, 12)
+    assert image.prompt == "deadlift" and image.revised_prompt == "r"
+    assert image.cost_usd == pytest.approx(0.08)
+
+    await LiteLLMImageModel("vertex_ai/imagen-4").generate("deadlift", seed=7)
+    assert seen["seed"] == 7

@@ -7,8 +7,8 @@ which is all a tool returns to the agent.
 
 Models are selected by the same ``provider/model`` string an agent's ``model:`` uses. The
 :data:`IMAGE_MODELS` registry maps a provider prefix to a factory; anything without a registered
-prefix is a :class:`SpecError` naming the prefix. ``fake/<anything>`` is a deterministic offline
-model for tests.
+prefix goes to LiteLLM (:mod:`agentship.media.litellm_image`), which already speaks OpenAI, Azure,
+Vertex/Gemini, Bedrock, and more. ``fake/<anything>`` is a deterministic offline model for tests.
 """
 
 from __future__ import annotations
@@ -99,8 +99,8 @@ IMAGE_MODELS: Registry[Callable[[str], ImageModel]] = Registry(
 def resolve_image_model(ref: str | ImageModel) -> ImageModel:
     """Turn a ``provider/model`` string (or an instance) into an :class:`ImageModel`.
 
-    The provider prefix must be registered in :data:`IMAGE_MODELS`. A bare name with no provider,
-    or a prefix nothing registered, is a :class:`SpecError`.
+    A registered provider prefix wins; any other prefix is served by LiteLLM, imported only now so
+    the kernel stays vendor-free. A bare name with no provider is a :class:`SpecError`.
     """
     if isinstance(ref, ImageModel):
         return ref
@@ -111,7 +111,9 @@ def resolve_image_model(ref: str | ImageModel) -> ImageModel:
     factory = IMAGE_MODELS.get(ref.split("/", 1)[0])
     if factory is not None:
         return factory(ref)
-    raise SpecError(f"no image model provider registered for {ref.split('/', 1)[0]!r} ({ref!r})")
+    from .litellm_image import LiteLLMImageModel
+
+    return LiteLLMImageModel(ref)
 
 
 def parse_size(size: str | None) -> tuple[int | None, int | None]:

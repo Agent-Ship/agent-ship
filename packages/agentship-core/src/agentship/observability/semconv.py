@@ -29,7 +29,9 @@ from __future__ import annotations
 #: 0.2.0 — added the voice span and its attributes (§4.11). Additive only: every 0.1.0 name and
 #: key is unchanged, so a reader pinned to 0.1.0 keeps working and simply sees a span it does not
 #: recognise.
-SEMCONV_VERSION = "0.2.0"
+#:
+#: 0.3.0 — added the ``image.generate`` span and its ``agentship.image.*`` attributes. Additive.
+SEMCONV_VERSION = "0.3.0"
 
 # --- Span names (§4.1) -------------------------------------------------------------------------
 SPAN_AGENT = "agent"  # the root span's PREFIX; see agent_span() for the name actually emitted
@@ -91,6 +93,9 @@ SPAN_OUTPUT_VALIDATE = "output.validate"
 #: network calls to other vendors, and on a slow turn they are usually the reason. A trace that
 #: showed only the agent span would put the blame on the model for time the model never spent.
 SPAN_VOICE_TURN = "voice.turn"
+#: One image-generation call plus storing its results. LLM kind, so the LiteLLM usage callback
+#: stamps onto it the way it does a ``model`` span; the bytes never appear on it.
+SPAN_IMAGE_GENERATE = "image.generate"
 #: ``node.<name>`` — a LangGraph node / ADK step (repeats per node).
 NODE_PREFIX = "node."
 #: ``tool.<name>`` — one span per tool invocation.
@@ -166,6 +171,14 @@ AS_TOOL_IDEMPOTENT = "agentship.tool.idempotent"
 AS_TOOL_MCP_SERVER = "agentship.tool.mcp_server"
 #: Record/replay cassette key: sha256 of the canonicalized request (§4.10). P12 keys replays here.
 AS_REPLAY_REQUEST_HASH = "agentship.replay.request_hash"
+
+# --- Image generation -------------------------------------------------------------------------
+#: On the ``image.generate`` span. The requested ``WIDTHxHEIGHT`` (absent when the provider chose).
+AS_IMAGE_SIZE = "agentship.image.size"
+#: Images requested, then overwritten with images returned.
+AS_IMAGE_COUNT = "agentship.image.count"
+#: The sink's ids for the stored images — references, not content, so never gated.
+AS_IMAGE_ASSET_IDS = "agentship.image.asset_ids"
 
 # --- Voice (§4.11) ----------------------------------------------------------------------------
 #: All on the ``voice.turn`` span. Ours rather than ``gen_ai.*`` because OTel's GenAI conventions
