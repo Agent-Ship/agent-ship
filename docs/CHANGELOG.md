@@ -24,6 +24,12 @@ they were written before the project cut tagged releases.
 ## [Unreleased]
 
 ### Added
+- **Continual learning is documented (ADR 0007, capability page).** The ADR records the
+  Kitaru vs RELAI agent-eval-loop comparison and why AgentShip builds only the gate, approval
+  and promotion while Kitaru handles trace analysis and recorded-tool replay; the capability
+  page shows the loop end to end and its limits.
+
+### Added
 - **`agentship learn` drives the continual-learning loop from the command line.**
   `dataset | propose | evaluate | approve | promote | rollback | history`; `evaluate` exits
   non-zero when the gate fails so a CI job can stop there.
