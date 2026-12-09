@@ -23,6 +23,12 @@ they were written before the project cut tagged releases.
 
 ## [Unreleased]
 
+### Added
+- **Image models have a vendor-free port.** `agentship.media.ImageModel` turns a prompt into
+  `GeneratedImage` values (bytes, MIME type, size, model, revised prompt, cost), picked by a
+  `provider/model` string through the `IMAGE_MODELS` registry. `fake/<anything>` draws
+  deterministic PNGs for tests and offline runs. First of the image-generation stack (ADR 0008).
+
 ### Changed
 - **The project had two visual identities and no way to tell which was current.** `branding/`
   carried a logo set that nothing in the tree referenced by the same name the README used, the
