@@ -101,6 +101,19 @@ Set `AGENTSHIP_TASK_WEBHOOK_URL` and every task that settles (`stopped`, `paused
 `AGENTSHIP_TASK_WEBHOOK_SECRET` set, each delivery carries `X-AgentShip-Signature: sha256=<hex>`,
 the HMAC-SHA256 of the body. The URL is deployment config, never a request field.
 
+## Cleaning up finished tasks
+
+Nothing expires on its own. `agentship db prune` deletes, in one transaction, `completed` and
+`cancelled` tasks that ended more than `--older-than` days ago, their sessions' checkpoints
+(unless a kept task shares the session) and `done` ledger rows as old. `stopped`, `paused` and
+`failed` tasks stay resumable and are never pruned; nor are `pending` ledger rows, which mark a
+side effect a crash left unconfirmed. Without `--allow-delete` it only counts:
+
+```bash
+agentship db prune --older-than 30                  # would delete … — counts only
+agentship db prune --older-than 30 --allow-delete   # run it from cron
+```
+
 ## What we consume vs. what we build
 
 | Concern | Who does it | Why |
@@ -131,4 +144,3 @@ Postgres), and `agentship-langgraph/tests/test_drain_to_stop.py` (the step-bound
   state shorter than one read (usually `stopping`) can be skipped.
 - **LangGraph only.** The echo engine finishes instantly and ignores the signal; ADK (P27) will
   need its own bridge to `StopSignal`.
-- **No retention.** Finished task rows, like ledger rows, are never pruned.

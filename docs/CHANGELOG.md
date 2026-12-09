@@ -85,6 +85,11 @@ they were written before the project cut tagged releases.
   again from the last checkpoint. The deadline is kept on the task row, so a stop sent through any
   replica is enforced by whichever one runs the task. Postgres deployments need migration
   `0004_agent_tasks_stop_deadline` (`agentship db upgrade --allow-migrations`) (#95).
+- **`agentship db prune --older-than DAYS`** deletes what finished background tasks leave behind:
+  `completed`/`cancelled` task rows older than the cutoff, their sessions' checkpoints (unless a
+  kept task shares the session) and settled (`done`) ledger rows as old, in one transaction.
+  Resumable tasks and `pending` ledger rows are never deleted. It only counts unless
+  `--allow-delete` is passed (#99).
 ### Changed
 - **The project had two visual identities and no way to tell which was current.** `branding/`
   carried a logo set that nothing in the tree referenced by the same name the README used, the
