@@ -9,11 +9,13 @@ fake" honesty is the whole point of generating rather than hand-writing (DESIGN 
 
 from __future__ import annotations
 
+from ..a2ui import A2UI_A2A_EXTENSION_URI
 from ..engines.base import EngineCapabilities
 from ..spec import A2aOAuth2Spec, AgentSpec
 from .models import (
     AgentCapabilities,
     AgentCard,
+    AgentExtension,
     ClientCredentialsFlow,
     OAuthFlows,
     SecurityScheme,
@@ -76,11 +78,16 @@ def build_agent_card(
     """
     root = base_url.rstrip("/")
     schemes = {name: _security_scheme(name, oauth2) for name in (security or [])}
+    extensions = (
+        [AgentExtension(uri=A2UI_A2A_EXTENSION_URI, description="A2UI 1.0 generative UI")]
+        if spec.a2ui
+        else []
+    )
     return AgentCard(
         name=spec.name,
         description=spec.prompt,
         url=f"{root}/a2a/{spec.name}",
-        capabilities=AgentCapabilities(streaming=capabilities.streaming),
+        capabilities=AgentCapabilities(streaming=capabilities.streaming, extensions=extensions),
         security_schemes=schemes,
         security=[{name: []} for name in (security or [])],
     )

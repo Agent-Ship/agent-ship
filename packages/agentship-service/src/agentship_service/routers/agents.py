@@ -63,6 +63,7 @@ def _invoke_response(
         agent=name,
         session_id=session_id,
         output=result.output,
+        a2ui=list(result.a2ui),
         resume_token=result.resume_token.model_dump() if result.resume_token else None,
         # The engine reports the pause on Result.interrupt — it is the only thing that knows.
         # This used to infer it from "no output", which reported any pause that had already

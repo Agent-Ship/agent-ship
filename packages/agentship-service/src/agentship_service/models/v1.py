@@ -40,6 +40,7 @@ StreamEventType = Literal[
     "token",
     "content",
     "reasoning",
+    "a2ui",
     "tool_call",
     "tool_result",
     "guard",
@@ -168,6 +169,7 @@ class InvokeResponse(BaseModel):
     agent: str
     session_id: str
     output: Any = None
+    a2ui: list[dict[str, Any]] = Field(default_factory=list)
     resume_token: dict | None = None
     paused: bool = False
     interrupt: dict | None = None

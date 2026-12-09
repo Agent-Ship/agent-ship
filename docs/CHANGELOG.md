@@ -24,6 +24,10 @@ they were written before the project cut tagged releases.
 ## [Unreleased]
 
 ### Added
+- **A2UI 1.0 transport over REST, SSE, WebSocket, and A2A.** `InvokeResponse.a2ui` carries
+  out-of-band A2UI 1.0 envelopes, SSE `:stream` and WebSocket `/live` emit typed `a2ui` frames,
+  and A2A advertises `https://a2ui.org/a2a-extension/a2ui/v1.0` on Agent Cards while delivering
+  A2UI envelopes as `DataPart` items (`metadata.mimeType: application/a2ui+json`) alongside prose.
 - **A2UI 1.0 output channel in core and LangGraph (`a2ui: true`).** Agents can now opt into
   emitting validated A2UI 1.0 UI envelopes (`createSurface`, `updateComponents`,
   `updateDataModel`, `deleteSurface`) out-of-band via the `emit_a2ui` tool, carried on

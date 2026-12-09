@@ -31,26 +31,34 @@ def message_text(params: dict[str, Any]) -> str:
     return "".join(part.get("text", "") for part in parts if part.get("kind", "text") == "text")
 
 
-def result_message(output: Any) -> dict[str, Any]:
-    """Shape an engine result's ``output`` into an A2A agent ``Message`` dict.
+def result_message(output: Any, a2ui: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    """Shape an engine result's ``output`` (and optional A2UI messages) into an A2A ``Message``.
 
     ``message/send`` returns a Message when the turn completes synchronously; the output is
-    rendered as one agent text part (a non-string output is stringified so the wire stays valid).
+    rendered as a text part and any A2UI 1.0 envelopes ride as ``DataPart`` items with
+    ``metadata.mimeType = "application/a2ui+json"``.
     """
-    text = output if isinstance(output, str) else str(output)
-    return Message.agent(text).model_dump(by_alias=True)
+    text = output if isinstance(output, str) else ("" if output is None else str(output))
+    if a2ui:
+        return Message.agent_with_a2ui(text, a2ui).model_dump(by_alias=True, exclude_none=True)
+    return Message.agent(text).model_dump(by_alias=True, exclude_none=True)
 
 
 def status_update(
-    task_id: str, context_id: str, *, state: str, text: str = "", final: bool = False
+    task_id: str,
+    context_id: str,
+    *,
+    state: str,
+    text: str = "",
+    a2ui: dict[str, Any] | None = None,
+    final: bool = False,
 ) -> dict[str, Any]:
     """Build an A2A ``TaskStatusUpdate`` result for one streamed step.
 
     ``task_id`` identifies this task and ``context_id`` the conversation it belongs to — the A2A
     spec requires both on every status update. ``state`` is the A2A task state (``working`` while
-    tokens flow, ``completed``/``failed`` at the end); ``text`` carries the incremental agent text
-    for this step; ``final`` marks the last frame so a client knows the stream is done. This is the
-    streamed analogue of :func:`result_message`.
+    tokens flow, ``completed``/``failed`` at the end); ``text`` carries incremental agent text,
+    ``a2ui`` carries an A2UI 1.0 envelope as a ``DataPart``, and ``final`` marks the last frame.
     """
     update: dict[str, Any] = {
         "kind": "status-update",
@@ -59,6 +67,12 @@ def status_update(
         "status": {"state": state},
         "final": final,
     }
-    if text:
-        update["status"]["message"] = Message.agent(text).model_dump(by_alias=True)
+    if a2ui is not None:
+        update["status"]["message"] = Message.agent_with_a2ui(text, [a2ui]).model_dump(
+            by_alias=True, exclude_none=True
+        )
+    elif text:
+        update["status"]["message"] = Message.agent(text).model_dump(
+            by_alias=True, exclude_none=True
+        )
     return update
