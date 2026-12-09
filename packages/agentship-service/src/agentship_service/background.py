@@ -10,9 +10,12 @@ Lifecycle::
                           │
                        :stop ──▶ stopping ──(step boundary)──▶ stopped ──:resume──▶ pending
 
-A worker holds a running task under a **lease** it renews. A worker that dies stops renewing; once
-the lease lapses, the next :meth:`TaskStore.claim` hands the task out again in ``resume`` mode, so
-it continues from its last checkpoint instead of starting over.
+A :class:`TaskWorker` claims a task, runs the turn, and writes the outcome. It holds the task under
+a **lease** that it renews while the turn runs. A worker that dies (``kill -9``, a crash) stops
+renewing; once the lease lapses any worker re-claims the task and *resumes* it from its last
+checkpoint instead of starting over. A worker shutting down (SIGTERM) drains its runs at the next
+step boundary and puts them back to ``pending``, so a restart hands runs to the next worker rather
+than losing or restarting them.
 
 Two stores share one contract: :class:`InMemoryTaskStore` (dev, tests — dies with the process) and
 :class:`PostgresTaskStore` (the ``agent_tasks`` table beside the checkpoints, claimed with
@@ -22,16 +25,24 @@ Two stores share one contract: :class:`InMemoryTaskStore` (dev, tests — dies w
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
+import logging
 import time
 import uuid
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Literal, Protocol
 
 from agentship.context import Caller
+from agentship.errors import ResumeError, RunStopped
+from agentship.stop import StopSignal, current_stop
 
 if TYPE_CHECKING:  # psycopg is the optional [postgres] extra of agentship-core
     from psycopg import AsyncConnection
+
+    from .registry import AgentRegistry
+
+_log = logging.getLogger("agentship.service.tasks")
 
 TaskState = Literal[
     "pending", "running", "stopping", "stopped", "paused", "completed", "failed", "cancelled"
@@ -484,3 +495,186 @@ def open_task_store(conninfo: str | None) -> TaskStore:
     task row and the checkpoints it resumes from can never live in different places.
     """
     return PostgresTaskStore(conninfo) if conninfo else InMemoryTaskStore()
+
+
+class TaskWorker:
+    """Claims tasks from a :class:`TaskStore` and runs them, renewing a lease while each runs.
+
+    Runs inside the API process by default (started by the app's lifespan) and is equally happy
+    as a separate worker process over the same Postgres store. ``max_concurrency`` bounds how many
+    turns this worker runs at once; the rest wait in the table for this or another worker.
+    """
+
+    def __init__(
+        self,
+        store: TaskStore,
+        agents: AgentRegistry,
+        *,
+        worker_id: str | None = None,
+        lease_seconds: float = 30.0,
+        poll_interval: float = 1.0,
+        max_concurrency: int = 4,
+        shutdown_grace: float = 25.0,
+    ) -> None:
+        """Bind the store and the agents it may run; nothing starts until :meth:`start`."""
+        self.store = store
+        self.agents = agents
+        self.worker_id = worker_id or f"worker-{uuid.uuid4().hex[:12]}"
+        self.lease_seconds = lease_seconds
+        self.poll_interval = poll_interval
+        self.shutdown_grace = shutdown_grace
+        self._slots = asyncio.Semaphore(max_concurrency)
+        self._wake = asyncio.Event()
+        self._loop_task: asyncio.Task | None = None
+        self._running: dict[str, tuple[asyncio.Task, StopSignal]] = {}
+        self._closing = False
+
+    async def start(self) -> None:
+        """Start the claim loop."""
+        self._loop_task = asyncio.create_task(self._loop(), name=f"{self.worker_id}-claim")
+
+    def wake(self) -> None:
+        """Look for work now rather than at the next poll (called when a task is enqueued)."""
+        self._wake.set()
+
+    def notify_stop(self, task_id: str) -> None:
+        """Signal a task this worker is running to stop, without waiting for the heartbeat."""
+        entry = self._running.get(task_id)
+        if entry is not None:
+            entry[1].request("stop")
+
+    async def aclose(self) -> None:
+        """Stop claiming, drain every running turn at its next step, and requeue it.
+
+        This is the SIGTERM path: ``request_drain("shutdown")`` lets each turn finish the step it
+        is in and checkpoint, and the task goes back to ``pending`` for the next worker. A turn that
+        does not reach a boundary within ``shutdown_grace`` is cancelled; its lease lapses and
+        another worker resumes it from the last checkpoint it did save.
+        """
+        self._closing = True
+        if self._loop_task is not None:
+            self._loop_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await self._loop_task
+        for _task, signal in self._running.values():
+            signal.request("shutdown")
+        tasks = [task for task, _ in self._running.values()]
+        if tasks:
+            _done, pending = await asyncio.wait(tasks, timeout=self.shutdown_grace)
+            for task in pending:
+                task.cancel()
+            if pending:
+                await asyncio.wait(pending)
+
+    async def run_once(self) -> bool:
+        """Claim and start one task if a slot and a task are free; return whether one started."""
+        if self._closing or self._slots.locked():
+            return False
+        record = await self.store.claim(self.worker_id, self.lease_seconds)
+        if record is None:
+            return False
+        await self._slots.acquire()
+        signal = StopSignal()
+        task = asyncio.create_task(self._execute(record, signal), name=f"task-{record.id}")
+        self._running[record.id] = (task, signal)
+        return True
+
+    async def _loop(self) -> None:
+        while True:
+            try:
+                while await self.run_once():
+                    pass
+            except Exception:  # noqa: BLE001 - a store hiccup must not kill the worker
+                _log.exception("task claim failed; retrying")
+            self._wake.clear()
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(self._wake.wait(), timeout=self.poll_interval)
+
+    async def _heartbeat(self, record: TaskRecord, signal: StopSignal) -> None:
+        """Renew the lease and pick up a stop requested through another replica."""
+        while True:
+            await asyncio.sleep(self.lease_seconds / 3)
+            try:
+                stop = await self.store.heartbeat(record.id, self.worker_id, self.lease_seconds)
+            except Exception:  # noqa: BLE001 - keep trying; the lease has slack for this
+                _log.warning("heartbeat failed for task %s", record.id, exc_info=True)
+                continue
+            if stop is None:
+                # Someone else holds it now (our lease lapsed). Stop rather than run it twice.
+                signal.request("lease lost")
+                return
+            if stop:
+                signal.request("stop")
+
+    async def _execute(self, record: TaskRecord, signal: StopSignal) -> None:
+        beat = asyncio.create_task(self._heartbeat(record, signal))
+        try:
+            outcome = await self._outcome(record, signal)
+            await self.store.finish(record.id, self.worker_id, **outcome)
+            _log.info("task %s agent=%s → %s", record.id, record.agent, outcome["status"])
+        except asyncio.CancelledError:
+            # Shutdown grace ran out. Leave the row as it is: the lease lapses and another
+            # worker resumes from the last checkpoint.
+            _log.warning("task %s cancelled mid-step at shutdown; it will be recovered", record.id)
+        except Exception:  # noqa: BLE001 - never lose the outcome write silently
+            _log.exception("task %s: could not record its outcome", record.id)
+        finally:
+            beat.cancel()
+            self._running.pop(record.id, None)
+            self._slots.release()
+            self.wake()
+
+    async def _outcome(self, record: TaskRecord, signal: StopSignal) -> dict[str, Any]:
+        """Run or resume the turn and translate how it ended into the row's new fields."""
+        try:
+            agent = self.agents.get(record.agent)
+        except KeyError:
+            return {"status": "failed", "error": f"no agent named {record.agent!r} is served"}
+        recovered = record.mode == "resume" and record.resume_value is None and record.attempts > 1
+        if record.mode == "resume" and agent.spec.durability == "none":
+            # Its worker died mid-turn and nothing was checkpointed for it to resume from.
+            # Running it again from the top could repeat side effects, so it fails loudly.
+            return {
+                "status": "failed",
+                "error": f"agent {record.agent!r} is not durable (`durability: checkpoint`), "
+                "so a run interrupted by a lost worker cannot be resumed",
+            }
+        stop_token = current_stop.set(signal)
+        try:
+            if record.mode == "resume":
+                try:
+                    result = await agent.resume(
+                        resume_value=record.resume_value,
+                        caller=record.caller(),
+                        session_id=record.session_id,
+                    )
+                except ResumeError:
+                    if not recovered:
+                        raise
+                    # The worker died before the first checkpoint: nothing ran, so start it.
+                    result = await agent.run(
+                        record.input, caller=record.caller(), session_id=record.session_id
+                    )
+            else:
+                result = await agent.run(
+                    record.input, caller=record.caller(), session_id=record.session_id
+                )
+        except RunStopped as exc:
+            if exc.reason in ("shutdown", "lease lost"):
+                return {"status": "pending", "mode": "resume", "resume_value": None}
+            fresh = await self.store.get(record.id)
+            cancelled = bool(fresh and fresh.cancel_requested)
+            return {"status": "cancelled" if cancelled else "stopped", "stop_requested": False}
+        except Exception as exc:  # noqa: BLE001 - a failed turn is a task outcome, not a crash
+            return {"status": "failed", "error": f"{type(exc).__name__}: {exc}"}
+        finally:
+            current_stop.reset(stop_token)
+        token = result.resume_token.model_dump() if result.resume_token else None
+        if result.interrupt is not None:
+            return {"status": "paused", "interrupt": result.interrupt, "resume_token": token}
+        return {
+            "status": "completed",
+            "result": _jsonable(result.output),
+            "resume_token": token,
+            "stop_requested": False,
+        }

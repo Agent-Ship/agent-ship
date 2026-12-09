@@ -50,6 +50,13 @@ they were written before the project cut tagged releases.
   `UPDATE … WHERE id = (SELECT … FOR UPDATE SKIP LOCKED)`, so several workers poll one table and
   no row is claimed twice. `open_task_store(AGENT_SESSION_STORE_URI)` picks it whenever the
   checkpointer is Postgres, so a task and the checkpoints it resumes from live in one place.
+- **A worker runs background tasks, and a lost worker's task is resumed, not restarted.**
+  `TaskWorker` claims tasks from a `TaskStore`, runs each turn under a `StopSignal`, renews its
+  lease while the turn runs, and writes the outcome: `completed`, `paused` (a HITL interrupt),
+  `stopped`, `cancelled` or `failed`. A task whose worker is `SIGKILL`ed is picked up by another
+  once the lease lapses and continues from its last checkpoint; a worker shutting down drains its
+  runs at the next step and requeues them. A lost run of an agent without checkpoints fails
+  rather than running again from the top.
 ### Changed
 - **The project had two visual identities and no way to tell which was current.** `branding/`
   carried a logo set that nothing in the tree referenced by the same name the README used, the
