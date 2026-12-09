@@ -163,7 +163,7 @@ no key, which is why the conformance matrix can tell a capability an engine *dec
 it actually *has*.
 
 **Not in this picture, because it is not built yet:** long-term memory, guardrails/PII,
-sandboxing, evals, and the ADK / Pydantic AI adapters. See [Status](#status).
+Kubernetes sandboxes, evals, and the ADK / Pydantic AI adapters. See [Status](#status).
 
 ---
 
@@ -290,8 +290,8 @@ to you (`agentship-sdk==0.0.4`, the latest on PyPI). See
 > `0.0.1`, so a plain `pip install` gets the working one.
 
 **What is built** is the diagram above: the spec, the kernel and its seams, two engines, the
-`/v1` service, the CLI, OpenTelemetry tracing, and voice. **What is not built yet:** long-term
-memory, guardrails/PII, sandboxing, evals, and the ADK / Pydantic AI adapters. The JOSS
+`/v1` service, the CLI, OpenTelemetry tracing, voice, and sandboxed code execution (Docker +
+gVisor). **What is not built yet:** long-term memory, guardrails/PII, Kubernetes sandboxes, evals, and the ADK / Pydantic AI adapters. The JOSS
 figures in [`figures/`](figures/) show the full intended system, not today's tree.
 
 Rebuilt foundation-first: one thin working slice per phase, with tests and a runnable demo

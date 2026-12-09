@@ -48,6 +48,13 @@ they were written before the project cut tagged releases.
   LangGraph declares `EngineCapabilities.sandbox` and builds one sandbox per agent at build time —
   in a team, each member gets its own. The `sandbox` conformance cell proves the tool is bound and
   really executes code.
+- **Sandboxes are documented.** [ADR 0009](decisions/0009-agent-sandboxes-on-gvisor.md) records
+  why code-execution tools (not whole agents or every tool) are sandboxed, why Docker + gVisor
+  locally and `kubernetes-sigs/agent-sandbox` on Kubernetes next; the
+  [Sandboxes](capabilities/sandboxes.md) page covers the YAML, backends, isolation levels and
+  team placement. `examples/sandboxed-team/` is a supervisor with a sandboxed analyst and an
+  unsandboxed writer, and `skills/agentship-multi-agent/SKILL.md` teaches coding agents to author
+  teams with one sandbox per code-running member.
 
 ### Changed
 - **The project had two visual identities and no way to tell which was current.** `branding/`
