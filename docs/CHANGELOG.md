@@ -23,6 +23,17 @@ they were written before the project cut tagged releases.
 
 ## [Unreleased]
 
+### Added
+- **The sandbox seam: a place for an agent's generated code to run other than its own process.**
+  `AgentSpec` gains a `sandbox:` block (`SandboxSpec`: backend, minimum `isolation`, image,
+  network, timeout and resource limits — secure by default: gVisor, no network). `agentship.sandbox`
+  adds the `Sandbox` seam (`exec(argv, stdin) → ExecResult`), the `agentship.sandboxes`
+  entry-point registry, and `build_sandbox`, which refuses a backend weaker than the requested
+  isolation (`process` < `container` < `gvisor` < `microvm`). A supervisor with `members` cannot
+  declare a sandbox — each member that runs code declares its own. `EngineCapabilities.sandbox`
+  (default `False`) makes an engine that does not bind sandboxes reject the block instead of
+  silently dropping it. The `subprocess` backend (`isolation: process` only) covers offline tests.
+
 ### Changed
 - **The project had two visual identities and no way to tell which was current.** `branding/`
   carried a logo set that nothing in the tree referenced by the same name the README used, the

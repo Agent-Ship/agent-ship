@@ -283,6 +283,7 @@ DEFERRED_CAPABILITIES: dict[str, str] = {
     "multimodal_in": "P25",
     "live_bidi": "P10",
     "providers": "gated at build (model prefix), not by a matrix cell",
+    "sandbox": "ADR 0009 — no engine binds sandbox tools yet",
 }
 
 
