@@ -9,8 +9,10 @@ Public surface: :class:`Sandbox` (the seam), :class:`ExecResult`, the :data:`SAN
 (entry-point group ``agentship.sandboxes``) and :func:`build_sandbox` (spec → sandbox, gated on the
 isolation the spec demands).
 
-The ``subprocess`` backend runs a local child process and isolates nothing; it exists for offline
-tests and development and must be asked for with ``isolation: process``. See ADR 0009.
+Two backends ship. ``docker`` runs each call in a fresh, locked-down container — under gVisor's
+``runsc`` runtime by default, so the code talks to a user-space kernel rather than the host's.
+``subprocess`` runs a local child process and isolates nothing; it exists for offline tests and
+development and must be asked for with ``isolation: process``. See ADR 0009.
 """
 
 from __future__ import annotations

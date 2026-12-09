@@ -137,9 +137,11 @@ def build_sandbox(spec: SandboxSpec, *, agent: str = "agent") -> Sandbox:
 
 
 def _register_builtins() -> None:
-    """Register the shipped backends (imported here to avoid an import cycle)."""
+    """Register the two shipped backends (imported here to avoid an import cycle)."""
+    from .docker import DockerSandbox
     from .subprocess import SubprocessSandbox
 
+    SANDBOXES.register("docker", DockerSandbox)
     SANDBOXES.register("subprocess", SubprocessSandbox)
 
 

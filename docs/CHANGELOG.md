@@ -33,6 +33,14 @@ they were written before the project cut tagged releases.
   declare a sandbox — each member that runs code declares its own. `EngineCapabilities.sandbox`
   (default `False`) makes an engine that does not bind sandboxes reject the block instead of
   silently dropping it. The `subprocess` backend (`isolation: process` only) covers offline tests.
+- **A `docker` sandbox backend that runs each call under gVisor by default.** Every exec is a fresh
+  `docker run --rm` with `--runtime runsc` (when `isolation: gvisor`), no network, a read-only root
+  with only a `/tmp` tmpfs writable, all capabilities dropped, `no-new-privileges`, the `nobody`
+  user, and pids/memory/CPU limits; output is capped and the container is killed by name at
+  `timeout_s`. Its declared isolation follows the runtime (`runsc` → gvisor, `kata*` → microvm,
+  otherwise container), so the gate rejects `runtime: runc` for a gVisor request. It drives the
+  Docker CLI (no new dependency; `binary:` takes Podman) and reports a missing CLI, unreachable
+  daemon or unregistered runtime as `SandboxUnavailable` instead of crashing.
 
 ### Changed
 - **The project had two visual identities and no way to tell which was current.** `branding/`
