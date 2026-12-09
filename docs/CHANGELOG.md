@@ -24,6 +24,14 @@ they were written before the project cut tagged releases.
 ## [Unreleased]
 
 ### Added
+- **Recorded turns become a versioned dataset; candidates are bounded spec overlays.**
+  `examples_from_traces` keeps turns recorded with `capture_content: true`, joins feedback by
+  trace id (`rating: up` keeps the recorded answer as a regression check, `expected` is a
+  correction), and a `Dataset` version is a digest of its examples. `apply_overlay` builds a
+  candidate that may change only `prompt`/`model`/`params`/`skills`, identified by
+  `revision_id`, so a learning loop can never change an agent's engine, tools or exposure.
+
+### Added
 - **Agent traces could be exported but never read back (`agentship.learning.read_otlp_json`).**
   The first piece of continual learning (ADR 0007): `read_otlp_json` reads OTLP/JSON, the
   format an OTel Collector `file` exporter writes (one document or JSON lines, hex or base64

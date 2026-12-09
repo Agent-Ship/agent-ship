@@ -14,9 +14,19 @@ behind the seams here (a trace source, a candidate generator, an evaluation runn
 
 from __future__ import annotations
 
+from .candidates import TUNABLE_FIELDS, apply_overlay, revision_id
+from .dataset import Dataset, Example, Feedback, examples_from_traces, load_feedback
 from .traces import RecordedTrace, read_otlp_json
 
 __all__ = [
+    "TUNABLE_FIELDS",
+    "Dataset",
+    "Example",
+    "Feedback",
     "RecordedTrace",
+    "apply_overlay",
+    "examples_from_traces",
+    "load_feedback",
     "read_otlp_json",
+    "revision_id",
 ]

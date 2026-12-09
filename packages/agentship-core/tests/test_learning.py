@@ -3,10 +3,18 @@
 from __future__ import annotations
 
 import pytest
+from agentship.errors import SpecError
 from agentship.learning import (
+    Dataset,
+    Example,
+    Feedback,
+    apply_overlay,
+    examples_from_traces,
     read_otlp_json,
+    revision_id,
 )
 from agentship.observability import SpanKind, semconv
+from agentship.spec import AgentSpec
 
 TRACE_A = "0af7651916cd43dd8448eb211c80319c"
 TRACE_B = "1bf7651916cd43dd8448eb211c80319d"
@@ -90,3 +98,44 @@ def test_otlp_reader_accepts_json_lines_and_base64_ids(tmp_path):
     traces = read_otlp_json(path)
     assert {t.trace_id for t in traces} == {TRACE_A, TRACE_B}
     assert all(len(t.view.root.children) == 2 for t in traces)
+
+
+def test_examples_join_feedback_and_skip_unreplayable_turns():
+    export = _export(
+        _turn(TRACE_A, "a" * 16, "hi", "echo: hi"),
+        _turn(TRACE_B, "b" * 16, "refund?", "boom", status=2),
+        _turn("2" * 32, "c" * 16, "", "no input captured"),
+        _turn("3" * 32, "d" * 16, "other", "x", agent="someone-else"),
+    )
+    traces = read_otlp_json(export)
+    feedback = {
+        TRACE_A: Feedback(trace_id=TRACE_A, rating="up"),
+        TRACE_B: Feedback(trace_id=TRACE_B, rating="down", expected="30 days"),
+    }
+    examples = {e.id: e for e in examples_from_traces(traces, feedback, agent="helper")}
+    assert set(examples) == {TRACE_A, TRACE_B}
+    assert examples[TRACE_A].expected == "echo: hi"
+    assert examples[TRACE_A].model == "gpt-4o-mini"
+    assert examples[TRACE_B].expected == "30 days"
+    assert examples_from_traces(traces, agent="helper")[0].expected is None
+
+
+def test_dataset_version_is_content_addressed_and_round_trips(tmp_path):
+    ds = Dataset(name="d", examples=(Example(id="1", input="hi", expected="echo: hi"),))
+    path = tmp_path / "d.jsonl"
+    ds.save(path)
+    loaded = Dataset.load(path)
+    assert loaded == ds and loaded.version == ds.version
+    changed = Dataset(name="d", examples=(Example(id="1", input="hi", expected="other"),))
+    assert changed.version != ds.version
+
+
+def test_overlay_changes_only_tunable_fields():
+    base = AgentSpec(name="a", engine="echo", prompt="old", params={"temperature": 0.2})
+    cand = apply_overlay(base, {"prompt": "new", "params": {"max_tokens": 50}})
+    assert cand.prompt == "new"
+    assert cand.params.temperature == 0.2 and cand.params.max_tokens == 50
+    assert revision_id(cand) != revision_id(base)
+    assert revision_id(base) == revision_id(AgentSpec(**base.model_dump()))
+    with pytest.raises(SpecError, match="engine"):
+        apply_overlay(base, {"engine": "langgraph"})

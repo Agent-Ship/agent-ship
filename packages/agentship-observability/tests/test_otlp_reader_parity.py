@@ -7,7 +7,7 @@ tree a ``RecordingObserver`` captured for the same turn.
 
 from __future__ import annotations
 
-from agentship.learning import read_otlp_json
+from agentship.learning import examples_from_traces, read_otlp_json
 from agentship.observability import RecordingObserver, semconv
 from agentship.runtime import build_agent
 from agentship.spec import AgentSpec
@@ -41,3 +41,6 @@ async def test_reader_matches_the_recording_observer_for_a_real_turn():
     assert trace.root_attrs[semconv.OI_INPUT_VALUE] == "hi"
     assert trace.root_attrs[semconv.THREAD_ID] == recorded.attrs[semconv.THREAD_ID]
     assert trace.trace_id == format(exporter.get_finished_spans()[0].context.trace_id, "032x")
+
+    (example,) = examples_from_traces([trace])
+    assert example.input == "hi" and example.recorded_output == "echo: hi"
