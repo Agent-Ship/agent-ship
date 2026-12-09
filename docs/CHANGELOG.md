@@ -24,6 +24,11 @@ they were written before the project cut tagged releases.
 ## [Unreleased]
 
 ### Added
+- **MCP Apps (`ui://`) resource passthrough and Studio sandboxed iframe.** Tools advertising
+  `_meta.ui.resourceUri` (`text/html;profile=mcp-app`) now have their `ui://` HTML resources
+  fetched out-of-band, carried on `Result.mcp_apps` / `InvokeResponse.mcp_apps` and streamed
+  `Event(type="mcp_app")` frames, and rendered in Studio inside `sandbox="allow-scripts"`
+  iframes with an injected Content-Security-Policy.
 - **Studio A2UI 1.0 Basic Catalog renderer.** AgentShip Studio (`/studio`) now renders
   `a2ui` SSE frames and `InvokeResponse.a2ui` envelopes inline beneath the agent's prose reply,
   supporting progressive surface updates (`createSurface`, `updateComponents`, `updateDataModel`,

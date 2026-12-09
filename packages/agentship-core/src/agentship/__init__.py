@@ -16,6 +16,7 @@ from .errors import (
     EngineNotFoundError,
     SpecError,
 )
+from .mcp_apps import MCPAppResource, emit_mcp_app
 from .middleware import Middleware
 from .primitives.model_router import (
     DefaultModelRouter,
@@ -28,7 +29,9 @@ from .spec import AgentSpec, MemberSpec, ModelParams, ObservabilitySpec, load_sp
 __all__ = [
     "AgentSpec",
     "A2UIMessage",
+    "MCPAppResource",
     "emit_a2ui",
+    "emit_mcp_app",
     "MemberSpec",
     "ModelParams",
     "ObservabilitySpec",

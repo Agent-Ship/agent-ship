@@ -417,3 +417,45 @@ def test_studio_wires_a2ui_in_both_stream_and_invoke() -> None:
     assert 'frame.type === "a2ui"' in page
     assert "Array.isArray(body.a2ui)" in page
     assert "mountA2UISurfaces(" in page
+
+
+def test_studio_mcp_app_renders_sandboxed_iframe_with_csp_and_blocks_non_ui() -> None:
+    """MCP Apps render inside sandbox='allow-scripts' iframes with CSP and reject non-ui://."""
+    import json
+    import shutil
+    import subprocess
+
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("needs node to run the page's own JavaScript")
+
+    page = STUDIO_PAGE.read_text(encoding="utf-8")
+    escape = page[page.index("function escapeHtml") :]
+    escape = escape[: escape.index("\n}\n") + 2]
+    start = page.index("function buildMcpAppCsp(")
+    end = page.index("function mountMcpApps(")
+    good = {
+        "uri": "ui://vitals/chart",
+        "mimeType": "text/html;profile=mcp-app",
+        "html": "<div>Heart Rate</div>",
+        "tool": "show_vitals",
+    }
+    bad = {"uri": "https://evil.example/x", "html": "<script>alert(1)</script>"}
+    driver = (
+        f"process.stdout.write(JSON.stringify({{"
+        f"good: renderMcpAppHtml({json.dumps(good)}), "
+        f"bad: renderMcpAppHtml({json.dumps(bad)})}}));"
+    )
+    out = subprocess.run(
+        [node, "-e", f"{escape}\n{page[start:end]}\n{driver}"],
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=30,
+    ).stdout
+    rendered = json.loads(out)
+    assert 'sandbox="allow-scripts"' in rendered["good"]
+    assert "allow-same-origin" not in rendered["good"]
+    assert "Content-Security-Policy" in rendered["good"]
+    assert 'data-mcp-uri="ui://vitals/chart"' in rendered["good"]
+    assert rendered["bad"] == ""

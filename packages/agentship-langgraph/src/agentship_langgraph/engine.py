@@ -436,7 +436,7 @@ class LangGraphEngine(Engine):
             for ref in (spec.tools or [])
         ]
         if spec.mcp:
-            from .mcp import discover_mcp_tools_sync
+            from .mcp import discover_mcp_tools_sync, wrap_mcp_app_tool
 
             # Discovered one server at a time so each tool can be attributed to the server that
             # served it. That attribution is the whole point of `agentship.tool.mcp_server`: in a
@@ -450,7 +450,8 @@ class LangGraphEngine(Engine):
                 # indistinguishable to the agent, including when they fail.
                 for discovered in discover_mcp_tools_sync({server_name: server_spec}):
                     mcp_servers[discovered.name] = server_name
-                    tools.append(survive_tool_errors(discovered))
+                    wrapped = wrap_mcp_app_tool(discovered, server_spec, server_name=server_name)
+                    tools.append(survive_tool_errors(wrapped))
         if spec.allowed_tools is not None:
             allow = set(spec.allowed_tools)
             before = {t.name for t in tools}
@@ -863,6 +864,7 @@ class LangGraphEngine(Engine):
         streamed_content = False
         last_full_content: Any = None
         a2ui_emitted = 0
+        mcp_apps_emitted = 0
         #: The pending interrupts, once the graph reports one. A streamed turn ends the same way
         #: whether it finished or paused — the events simply stop — so the difference has to be
         #: captured while it is being told to us.
@@ -907,6 +909,9 @@ class LangGraphEngine(Engine):
                     while a2ui_emitted < len(ctx.a2ui_messages):
                         yield Event(type="a2ui", data=ctx.a2ui_messages[a2ui_emitted])
                         a2ui_emitted += 1
+                    while mcp_apps_emitted < len(ctx.mcp_apps):
+                        yield Event(type="mcp_app", data=ctx.mcp_apps[mcp_apps_emitted])
+                        mcp_apps_emitted += 1
                     continue
                 message, metadata = payload
                 # A supervisor's classify node emits the routing label, which is bookkeeping,
@@ -952,6 +957,9 @@ class LangGraphEngine(Engine):
         while a2ui_emitted < len(ctx.a2ui_messages):
             yield Event(type="a2ui", data=ctx.a2ui_messages[a2ui_emitted])
             a2ui_emitted += 1
+        while mcp_apps_emitted < len(ctx.mcp_apps):
+            yield Event(type="mcp_app", data=ctx.mcp_apps[mcp_apps_emitted])
+            mcp_apps_emitted += 1
         if not streamed_content and last_full_content:
             yield Event(type="content", data=last_full_content)
         if interrupted:

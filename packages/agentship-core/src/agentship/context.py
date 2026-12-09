@@ -105,6 +105,8 @@ class RunContext:
     idempotency: Any = None
     #: Out-of-band A2UI 1.0 wire messages emitted during this turn via ``emit_a2ui``.
     a2ui_messages: list[dict[str, Any]] = field(default_factory=list)
+    #: Out-of-band MCP Apps ``ui://`` resources emitted during this turn via ``emit_mcp_app``.
+    mcp_apps: list[dict[str, Any]] = field(default_factory=list)
 
     @property
     def user_id(self) -> str:

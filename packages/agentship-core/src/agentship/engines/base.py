@@ -174,6 +174,7 @@ class Result(BaseModel):
 
     output: Any = None
     a2ui: list[dict[str, Any]] = Field(default_factory=list)
+    mcp_apps: list[dict[str, Any]] = Field(default_factory=list)
     resume_token: ResumeToken | None = None
     interrupt: dict | None = None
 

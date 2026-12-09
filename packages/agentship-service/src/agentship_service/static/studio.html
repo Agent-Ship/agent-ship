@@ -277,6 +277,11 @@ main { flex: 1; display: flex; min-height: 0; }
 .a2ui-img { max-width: 100%; border-radius: 6px; }
 .a2ui-caption { font-size: 12px; color: var(--t3); }
 .a2ui-unknown { font-family: var(--mono); font-size: 11.5px; color: var(--t3); }
+.mcp-apps { display: flex; flex-direction: column; gap: 10px; margin-top: 10px; }
+.mcp-app-frame {
+  width: 100%; min-height: 220px; border: 1px solid var(--border);
+  border-radius: 10px; background: var(--surface);
+}
 
 /* The agent-specific empty state. Left-aligned and narrow rather than centred in the void:
    it reads as the first thing in a conversation, which is what it is about to become. */
@@ -405,6 +410,8 @@ button.mic.hearing { animation: micpulse 1.2s ease-in-out infinite; }
 .frame.note { border-left-color: var(--accent); }
 .frame.a2ui .type { color: var(--accent); }
 .frame.a2ui { border-left-color: var(--accent); }
+.frame.mcp_app .type { color: var(--purple); }
+.frame.mcp_app { border-left-color: var(--purple); }
 
 /* --- settings dialog ----------------------------------------------------- */
 #settings {
@@ -1304,6 +1311,9 @@ async function showTurnResult(response) {
     for (const env of body.a2ui) applyA2UIMessage(surfaces, env);
     mountA2UISurfaces(msgBody, surfaces);
   }
+  if (Array.isArray(body.mcp_apps) && body.mcp_apps.length) {
+    mountMcpApps(msgBody, body.mcp_apps);
+  }
   if (chat.resumeToken) {
     addMessage("pause", pauseQuestion(chat.interrupt));
   }
@@ -1338,6 +1348,7 @@ async function streamTurn(text) {
   addStep(body, "Thinking\u2026");
   let text_so_far = "";
   const surfaces = {};
+  const mcpApps = [];
   await readSseFrames(response, (frame) => {
     addFrame(frame.type, frame.seq, frame.data);
     const data = frame.data || {};
@@ -1354,6 +1365,12 @@ async function streamTurn(text) {
     if (frame.type === "a2ui") {
       applyA2UIMessage(surfaces, data);
       mountA2UISurfaces(body, surfaces);
+      scrollToEnd();
+      return;
+    }
+    if (frame.type === "mcp_app") {
+      mcpApps.push(data);
+      mountMcpApps(body, mcpApps);
       scrollToEnd();
       return;
     }
@@ -1390,7 +1407,9 @@ async function streamTurn(text) {
   // The turn is over, so the panel is a record of what it thought, not a live status.
   const panel = body.parentElement.querySelector(".reasoning summary");
   if (panel) panel.textContent = "Reasoning";
-  if (!text_so_far && !Object.keys(surfaces).length) body.innerHTML = renderMarkdown("_(no output)_");
+  if (!text_so_far && !Object.keys(surfaces).length && !mcpApps.length) {
+    body.innerHTML = renderMarkdown("_(no output)_");
+  }
   if (chat.resumeToken) {
     addMessage("pause", pauseQuestion(chat.interrupt));
   }
@@ -1553,6 +1572,44 @@ function mountA2UISurfaces(body, surfaces) {
       sendTurn();
     });
   });
+}
+
+/* --- MCP Apps (SEP-1865) sandboxed iframe renderer ----------------------- */
+
+function buildMcpAppCsp(csp) {
+  const connect = (csp && Array.isArray(csp.connectDomains) && csp.connectDomains.length)
+    ? csp.connectDomains.join(" ") : "'none'";
+  const resource = (csp && Array.isArray(csp.resourceDomains) && csp.resourceDomains.length)
+    ? csp.resourceDomains.join(" ") : "'none'";
+  return `default-src 'none'; script-src 'unsafe-inline' ${resource}; style-src 'unsafe-inline' ${resource}; img-src data: ${resource}; connect-src ${connect}`;
+}
+
+function renderMcpAppHtml(app) {
+  if (!app || typeof app.uri !== "string" || !app.uri.startsWith("ui://")) return "";
+  const mime = String(app.mimeType || "text/html;profile=mcp-app").toLowerCase();
+  if (!mime.startsWith("text/html;profile=mcp-app")) return "";
+  const cspTag = `<meta http-equiv="Content-Security-Policy" content="${escapeHtml(buildMcpAppCsp(app.csp))}">`;
+  const rawHtml = String(app.html || "");
+  const doc = /<head[\s>]/i.test(rawHtml)
+    ? rawHtml.replace(/<head([\s>])/i, `<head$1${cspTag}`)
+    : `<!DOCTYPE html><html><head>${cspTag}</head><body>${rawHtml}</body></html>`;
+  const title = escapeHtml(app.tool || app.uri);
+  return `<iframe class="mcp-app-frame" title="${title}" data-mcp-uri="${escapeHtml(app.uri)}" sandbox="allow-scripts" referrerpolicy="no-referrer" srcdoc="${escapeHtml(doc)}"></iframe>`;
+}
+
+function mountMcpApps(body, apps) {
+  const host = body.parentElement;
+  let wrap = host.querySelector(".mcp-apps");
+  if (!apps || !apps.length) {
+    if (wrap) wrap.remove();
+    return;
+  }
+  if (!wrap) {
+    wrap = document.createElement("div");
+    wrap.className = "mcp-apps";
+    host.appendChild(wrap);
+  }
+  wrap.innerHTML = apps.map(renderMcpAppHtml).join("");
 }
 
 /* What to show on the status line for a frame, or "" to leave it unchanged.
