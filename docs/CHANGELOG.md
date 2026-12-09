@@ -37,6 +37,12 @@ they were written before the project cut tagged releases.
   more; install `agentship-core[images]`). Each call is an `image.generate` span with model, size,
   count, latency, cost and asset ids; the prompt only under `capture_content`, the bytes never
   (semconv 0.3.0).
+- **Agents can generate images without the image entering the conversation.** The new
+  `generate_image` built-in tool (model from `AGENTSHIP_IMAGE_MODEL`, default
+  `openai/gpt-image-1`) runs `generate_images` and returns only `{model, prompt, images:
+  [{asset_id, uri, mime, width, height, revised_prompt}]}`, or `{"error": ...}`.
+  `make_generate_image_tool` builds a variant with its own model, sink or limits. Install with
+  `agentship-sdk[images]`. See [Image generation](capabilities/image-generation.md).
 
 ### Changed
 - **The project had two visual identities and no way to tell which was current.** `branding/`

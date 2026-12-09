@@ -1,4 +1,4 @@
-"""Image generation: the model port, the registry, sinks, the traced helper, and LiteLLM."""
+"""Image generation: the model port, the registry, sinks, the traced helper, and the tool."""
 
 from __future__ import annotations
 
@@ -28,6 +28,8 @@ from agentship.media import (
 from agentship.media.image import parse_size, sniff_image, solid_png
 from agentship.observability import RecordingObserver, SpanKind, current_observer
 from agentship.observability import semconv as sc
+from agentship.tools import TOOLS, resolve_tool
+from agentship.tools.builtins.generate_image import make_generate_image_tool
 
 
 class MemorySink:
@@ -300,6 +302,71 @@ async def test_generate_images_marks_span_error_on_provider_failure() -> None:
     finally:
         current_observer.reset(token)
     assert _image_span(observer).status == "error"
+
+
+# --- the tool ----------------------------------------------------------------------------------
+
+
+def test_generate_image_is_a_registered_builtin() -> None:
+    tool = resolve_tool("generate_image")
+    assert tool is TOOLS.get("generate_image")
+    assert tool.side_effecting is True
+    assert set(tool.args_schema.model_fields) == {
+        "prompt",
+        "size",
+        "n",
+        "negative_prompt",
+        "style",
+        "seed",
+    }
+
+
+async def test_tool_returns_references_never_bytes() -> None:
+    sink = MemorySink()
+    tool = make_generate_image_tool(model="fake/x", sink=sink, default_size="16x16")
+    payload = json.loads(await tool.run(prompt=" a push-up ", n=2))
+    assert payload["model"] == "fake/x" and payload["prompt"] == "a push-up"
+    assert [i["asset_id"] for i in payload["images"]] == ["asset-1", "asset-2"]
+    assert payload["images"][0] == {
+        "asset_id": "asset-1",
+        "uri": "mem://1",
+        "mime": "image/png",
+        "width": 16,
+        "height": 16,
+        "revised_prompt": None,
+    }
+    raw = await tool.run(prompt="a push-up")
+    assert len(raw) < 1000
+    assert base64.b64encode(sink.stored[0][0].data).decode()[:40] not in raw
+
+
+async def test_builtin_reads_model_from_env_and_uses_default_sink(monkeypatch) -> None:
+    monkeypatch.setenv("AGENTSHIP_IMAGE_MODEL", "fake/env")
+    sink = MemorySink()
+    set_default_image_sink(sink)
+    payload = json.loads(await resolve_tool("generate_image").run(prompt="a bridge pose"))
+    assert payload["model"] == "fake/env" and len(sink.stored) == 1
+
+
+async def test_tool_caps_n_and_rejects_empty_prompt() -> None:
+    tool = make_generate_image_tool(model="fake/x", sink=MemorySink(), max_images=2)
+    with pytest.raises(ValueError):
+        await tool.run(prompt="x", n=3)
+    assert json.loads(await tool.run(prompt="   ")) == {"error": "no image prompt provided"}
+
+
+async def test_tool_reports_provider_and_sink_failures_as_errors() -> None:
+    failing = make_generate_image_tool(model=FailingModel(), sink=MemorySink())
+    assert "provider down" in json.loads(await failing.run(prompt="x"))["error"]
+
+    class BrokenSink:
+        async def store(self, image, run):
+            raise ImageSinkError("disk full")
+
+    broken = make_generate_image_tool(model="fake/x", sink=BrokenSink())
+    assert json.loads(await broken.run(prompt="x")) == {"error": "disk full"}
+    bad_model = make_generate_image_tool(model="no-provider", sink=MemorySink())
+    assert "provider prefix" in json.loads(await bad_model.run(prompt="x"))["error"]
 
 
 # --- LiteLLM provider mapping (no network) --------------------------------------------------------

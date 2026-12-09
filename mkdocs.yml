@@ -105,6 +105,7 @@ nav:
       - Observability: capabilities/observability.md
       - Service & security: capabilities/service-and-security.md
       - Voice: capabilities/voice.md
+      - Image generation: capabilities/image-generation.md
       - Durable resume: capabilities/durable-resume.md
       - Agent gateway / A2A: capabilities/agent-gateway-a2a.md
       - Verify & conformance: capabilities/verify-and-conformance.md
