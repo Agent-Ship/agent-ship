@@ -38,6 +38,12 @@ they were written before the project cut tagged releases.
   `RunStopped`, and `agent.resume(session_id=...)` runs only the steps that are left. A turn with
   no signal set runs exactly as before. `agentship-langgraph` now needs `langgraph>=1.2` (for
   `RunControl`).
+- **A task's lifecycle has a store of its own.** `agentship_service.background` adds
+  `TaskRecord` (owner, status, mode, lease holder, outcome) and the `TaskStore` contract that
+  every lifecycle transition goes through — claim, heartbeat, finish, stop, resume, cancel — each
+  one conditional so two racing writers cannot both win, plus `InMemoryTaskStore`. A claim of a
+  task whose lease lapsed hands it out in `resume` mode, so a dead worker's run continues from
+  its checkpoint. Statuses gain `stopping`, `stopped` and `paused`. Not yet wired to `/v1/tasks`.
 ### Changed
 - **The project had two visual identities and no way to tell which was current.** `branding/`
   carried a logo set that nothing in the tree referenced by the same name the README used, the
