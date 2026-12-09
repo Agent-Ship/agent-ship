@@ -23,6 +23,17 @@ they were written before the project cut tagged releases.
 
 ## [Unreleased]
 
+### Added
+- **Agents can generate images without the image entering the conversation.** A new
+  `generate_image` built-in tool calls an image model (default `openai/gpt-image-1`, any LiteLLM
+  image provider by `provider/model` string, or one registered in `IMAGE_MODELS`), hands the bytes
+  to a pluggable `ImageSink`, and returns only `{model, prompt, images: [{asset_id, uri, mime,
+  width, height, revised_prompt}]}`. `FileImageSink` (default) and `HttpUploadSink` ship; the sink
+  receives the turn's `RunContext`. Each call is traced as an `image.generate` span with model,
+  size, latency and cost, and the prompt only under `capture_content` (semconv 0.3.0). Install
+  with `agentship-sdk[images]`. See [Image generation](capabilities/image-generation.md) and
+  ADR 0008.
+
 ### Changed
 - **The project had two visual identities and no way to tell which was current.** `branding/`
   carried a logo set that nothing in the tree referenced by the same name the README used, the
