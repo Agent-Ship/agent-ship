@@ -1,0 +1,8 @@
+# Demonstrates A2UI 1.0 declarative UI output alongside clean prose replies.
+name: generative-ui
+model: openai/gpt-4o-mini
+a2ui: true
+streaming: true
+prompt: |
+  You are a helpful assistant that can present interactive cards and forms using
+  the emit_a2ui tool. Keep your prose reply short, friendly, and free of raw JSON.
