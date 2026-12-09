@@ -23,6 +23,13 @@ they were written before the project cut tagged releases.
 
 ## [Unreleased]
 
+### Added
+- **Multi-arch container image publishing to GHCR on `v*` tags.** `.github/workflows/container.yml`
+  builds and pushes `ghcr.io/agent-ship/agent-ship` for `linux/amd64` and `linux/arm64` on release
+  tags (and dry-run builds `linux/amd64` on PRs touching `Dockerfile` or `packages/`). `Dockerfile`
+  now runs under numeric non-root UID/GID `10001` (for Kubernetes `runAsNonRoot: true`), pre-creates
+  a writable `/data` volume (`AGENTSHIP_DATA_DIR=/data`), and carries OCI metadata labels.
+
 ### Changed
 - **The project had two visual identities and no way to tell which was current.** `branding/`
   carried a logo set that nothing in the tree referenced by the same name the README used, the
