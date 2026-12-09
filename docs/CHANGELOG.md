@@ -57,6 +57,14 @@ they were written before the project cut tagged releases.
   once the lease lapses and continues from its last checkpoint; a worker shutting down drains its
   runs at the next step and requeues them. A lost run of an agent without checkpoints fails
   rather than running again from the top.
+- **Long-running agents over HTTP: start a run in the background, stop it, resume it.**
+  `/v1/tasks` — until now a skeleton that stored tasks and never ran them — is an executor.
+  `POST /v1/tasks` returns `202` at once and a `TaskWorker` started in the app lifespan runs the
+  turn; `GET /v1/tasks/{id}` shows its status; `:stop` stops it after the step in flight; `:resume`
+  continues a stopped, paused or failed task from its last checkpoint; `:cancel` ends it for good.
+  Tasks live in Postgres when `AGENT_SESSION_STORE_URI` is set, in memory otherwise.
+  `AGENTSHIP_RUN_TASKS=0` keeps an API process from running tasks itself.
+
 ### Changed
 - **The project had two visual identities and no way to tell which was current.** `branding/`
   carried a logo set that nothing in the tree referenced by the same name the README used, the
@@ -72,6 +80,9 @@ they were written before the project cut tagged releases.
   a tab of AgentShip API documentation carried somebody else's logo. They are now built with
   `get_swagger_ui_html` and `get_redoc_html` against a new public `GET /favicon.svg` — same URLs,
   same Swagger and ReDoc assets, only the icon differs.
+- `TaskRef` gained `interrupt`, `error`, `attempts`, `created_at` and `updated_at`, and
+  `TaskStatus` gained `stopping`, `stopped` and `paused`. `:cancel` of a task that already
+  completed is now a 409 instead of overwriting its outcome.
 
 ### Fixed
 - **A team answered every follow-up turn with its first answer.** The supervisor checkpoints its
