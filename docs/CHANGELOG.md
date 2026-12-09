@@ -23,6 +23,12 @@ they were written before the project cut tagged releases.
 
 ## [Unreleased]
 
+### Added
+- **Long-term memory port, in-memory store, and `memory:` spec block** (#114). Added the
+  vendor-free `Memory` port (`store`, `recall`, `forget`), `MemoryRecord` (with optional
+  bitemporal fields reserved for #115), `InMemoryStore` partitioned strictly by
+  `(tenant_id, user_id)`, and the declarative `MemorySpec` block on `AgentSpec`.
+
 ### Changed
 - **The project had two visual identities and no way to tell which was current.** `branding/`
   carried a logo set that nothing in the tree referenced by the same name the README used, the

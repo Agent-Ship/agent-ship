@@ -372,6 +372,31 @@ class VoiceSpec(BaseModel):
     fallback_text: str = "Sorry — something went wrong on my end."
 
 
+class MemorySpec(BaseModel):
+    """The ``memory`` block on an :class:`AgentSpec`: cross-session user memory.
+
+    Declarative and vendor-neutral. ``store: memory`` keeps facts in-process (dev/tests);
+    ``store: postgres`` persists them in Postgres + pgvector via ``AGENT_SESSION_STORE_URI``.
+    Secrets and connection strings stay in the environment so this block is safe to commit.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    #: Master toggle so a spec can disable memory without deleting its configuration.
+    enabled: bool = True
+    #: Backing store: ``"memory"`` (in-process default) or ``"postgres"`` (self-hosted pgvector).
+    store: Literal["memory", "postgres"] = "memory"
+    #: Maximum number of recalled facts injected into the prompt before each turn.
+    recall_limit: int = Field(default=5, ge=1, le=50)
+    #: Whether to extract and persist durable facts after each completed turn.
+    extract: bool = True
+    #: Optional LiteLLM embedding model id (e.g. ``"ollama/nomic-embed-text"``); ``None`` uses
+    #: lexical / full-text fallback with no embedding call.
+    embedding_model: str | None = None
+    #: Vector width for pgvector storage when ``embedding_model`` is used.
+    embedding_dimensions: int = Field(default=1536, ge=1)
+
+
 class AgentSpec(BaseModel):
     """The declarative definition of an agent (the authoring/control layer).
 
@@ -444,6 +469,9 @@ class AgentSpec(BaseModel):
     #: How to run this agent over live audio. Absent → the agent is text-only; see
     #: :class:`VoiceSpec`. Keys stay in the environment, so this block is safe to commit.
     voice: VoiceSpec | None = None
+    #: Cross-session long-term memory scoped per ``(tenant_id, user_id)``. Absent → no long-term
+    #: memory (conversation history lives only in the session checkpoint); see :class:`MemorySpec`.
+    memory: MemorySpec | None = None
     durability: Literal["none", "checkpoint", "workflow"] = "none"
     # NOTE: the *runtime checkpoint-flush mode* (LangGraph's ``ainvoke(durability=…)``:
     # sync/async/exit) is deliberately NOT a spec field. It is an engine implementation
@@ -451,11 +479,9 @@ class AgentSpec(BaseModel):
     # for a flush-timing knob — so the LangGraph engine picks the strongest flush mode
     # internally (``sync``) and never leaks the vendor's vocabulary into portable YAML.
 
-    # NOTE: ``memory`` / ``guardrails`` / ``auth`` blocks are deliberately absent
-    # here. Per the grow-per-pillar rule they land with their own phases — memory
-    # (P08), guardrails (P07), auth (P04) — each carrying the validation and the
-    # engine wiring that makes the block real. Adding empty stubs now would be an
-    # over-claim the capability gate could not honour, so they are left out.
+    # NOTE: ``guardrails`` / ``auth`` blocks are deliberately absent here. Per the
+    # grow-per-pillar rule they land with their own phases, each carrying the validation and
+    # engine wiring that makes the block real.
 
     @model_validator(mode="after")
     def _check_coherence(self) -> AgentSpec:
