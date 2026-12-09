@@ -23,6 +23,15 @@ they were written before the project cut tagged releases.
 
 ## [Unreleased]
 
+### Added
+- **A run can be asked to stop at its next safe boundary.** `agentship.stop.StopSignal`, carried
+  in the `current_stop` context variable, is how a caller outside a turn (a task worker, a
+  shutdown handler, an HTTP `:stop`) asks it to stop. Nothing is cancelled: an engine that
+  supports it finishes the step in flight, checkpoints it, and raises the new
+  `agentship.errors.RunStopped`, and `agent.resume(session_id=...)` continues from there. An engine
+  that cannot stop between steps ignores the signal. Neither `RunnableAgent.run` nor `Engine`
+  changes shape. First layer of long-running agents (#34).
+
 ### Changed
 - **The project had two visual identities and no way to tell which was current.** `branding/`
   carried a logo set that nothing in the tree referenced by the same name the README used, the
