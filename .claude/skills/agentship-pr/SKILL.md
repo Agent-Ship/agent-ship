@@ -123,6 +123,21 @@ Use the `type:` vocabulary, never GitHub's stock `bug` / `documentation` / `enha
 exist because they ship with a new repo, and a repo with both has two names for one thing and
 neither filter returns everything.
 
+## Check the queue first
+
+Parallel agent sessions open PRs into the same queue, and one that repeats an open PR costs a
+review before anyone notices. Before opening, run [Jinx](https://github.com/ReviewDebtZero/rd0-jinx)
+against the open PRs:
+
+```bash
+pip install rd0-jinx
+jinx precheck --base origin/main --issue NN --exit-code
+```
+
+Exit code 1 means a likely duplicate: stop, and comment on the PR it names instead of opening a
+new one. A stacked PR checks against its parent branch with `--base`. The `jinx` workflow runs
+the same check on every new PR and leaves one comment; it never blocks a merge.
+
 ## After opening
 
 Watch CI to completion (`gh pr checks <n> --watch`) and report the result honestly. Do not
