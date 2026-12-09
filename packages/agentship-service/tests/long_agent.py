@@ -1,14 +1,22 @@
-"""A slow, multi-step durable agent for the background-task tests.
+"""A slow, multi-step durable agent for the background-task tests — in-process or as a child.
 
 Not collected by pytest (no ``test_`` prefix). The model asks for ``step`` once per turn of the
 graph, ``STEPS`` times, then answers; every ``step`` call is recorded, so a test can count which
-steps ran and how often. ``GATE`` holds each step open until the test releases it.
+steps ran and how often. In process, ``GATE`` holds each step open until the test releases it. As
+a child process (``python long_agent.py``) it runs a :class:`TaskWorker` over Postgres and hangs
+forever inside step ``LONG_HANG_AT`` so a test can ``SIGKILL`` it there.
+
+Environment (child mode): ``AGENT_SESSION_STORE_URI``, ``LONG_DIR`` (firings + ready marker),
+``LONG_HANG_AT`` (0 = never hang), ``LONG_TASK`` (the task id to wait for).
 """
 
 from __future__ import annotations
 
 import asyncio
+import json
+import os
 import threading
+from pathlib import Path
 
 from agentship.spec import AgentSpec
 from agentship.tools import Tool
@@ -24,6 +32,9 @@ FIRINGS: list[int] = []
 GATE = threading.Event()
 GATE.set()
 
+_DIR = Path(os.environ["LONG_DIR"]) if os.environ.get("LONG_DIR") else None
+_HANG_AT = int(os.environ.get("LONG_HANG_AT", "0"))
+
 
 class _StepArgs(BaseModel):
     n: int
@@ -31,6 +42,12 @@ class _StepArgs(BaseModel):
 
 async def _step(n: int) -> str:
     FIRINGS.append(n)
+    if _DIR is not None:
+        with (_DIR / "firings").open("a") as f:
+            f.write(f"{n}\n")
+        if n == _HANG_AT:
+            (_DIR / "ready").write_text("ready")
+            await asyncio.sleep(3600)
     while not GATE.is_set():
         await asyncio.sleep(0.01)
     return f"step {n} done"
@@ -79,3 +96,33 @@ def spec(name: str = "worker", *, durable: bool = True) -> AgentSpec:
         tools=["long_agent:step"],
         durability="checkpoint" if durable else "none",
     )
+
+
+async def _main() -> None:
+    import agentship_langgraph.models as models
+    from agentship.runtime import build_agent
+    from agentship_service import AgentRegistry
+    from agentship_service.background import PostgresTaskStore, TaskWorker
+
+    models.resolve_model = lambda *a, **k: StepModel()
+    store = PostgresTaskStore(os.environ["AGENT_SESSION_STORE_URI"])
+    worker = TaskWorker(
+        store,
+        AgentRegistry([build_agent(spec())]),
+        lease_seconds=float(os.environ.get("LONG_LEASE", "2")),
+        poll_interval=0.1,
+    )
+    await worker.start()
+    task_id = os.environ["LONG_TASK"]
+    while (record := await store.get(task_id)) is None or record.status not in (
+        "completed",
+        "failed",
+        "stopped",
+    ):
+        await asyncio.sleep(0.1)
+    await worker.aclose()
+    print(json.dumps({"status": record.status, "result": record.result, "error": record.error}))
+
+
+if __name__ == "__main__":
+    asyncio.run(_main())

@@ -1,15 +1,22 @@
-"""The task worker: a long run that is stopped, drained, or recovered after a lost worker.
+"""The task worker: a long run that is stopped, drained, recovered after a lost worker, or killed.
 
 The agent (``long_agent.py``) runs three slow steps. Each test holds a step open with ``GATE``,
-does something to the worker mid-run — stops it, shuts it down, lets its lease lapse —
-and then counts which steps actually ran. The property every test checks is the one a
+does something to the worker mid-run — stops it, shuts it down, lets its lease lapse, kills its
+process — and then counts which steps actually ran. The property every test checks is the one a
 long-running agent exists for: work that finished before the interruption is never done again.
 """
 
 from __future__ import annotations
 
 import asyncio
+import json
+import os
+import signal
+import subprocess
+import sys
 import time
+import uuid
+from pathlib import Path
 
 import agentship_langgraph.models as models
 import long_agent
@@ -20,6 +27,7 @@ from agentship.spec import AgentSpec
 from agentship_service import AgentRegistry
 from agentship_service.background import (
     InMemoryTaskStore,
+    PostgresTaskStore,
     TaskRecord,
     TaskWorker,
 )
@@ -163,3 +171,60 @@ async def test_a_lost_non_durable_run_fails_instead_of_running_twice() -> None:
     await worker.aclose()
     assert row.status == "failed"
     assert "not durable" in row.error
+
+
+# --- Postgres: a real crash, recovered by a new process ---------------------------------------
+
+
+def test_sigkilled_worker_is_recovered_by_a_new_process_from_its_checkpoint(
+    postgres_uri, tmp_path
+) -> None:
+    """Kill -9 a worker process mid-step 2; a NEW worker process finishes the task.
+
+    Step 1 had finished and been checkpointed, so it must not run again. Step 2 was mid-flight
+    — it is re-run, which is why a step with a side effect goes through the idempotency ledger.
+    """
+    store = PostgresTaskStore(postgres_uri)
+    record = TaskRecord.new(
+        Caller(user_id="u", tenant_id=uuid.uuid4().hex), "worker", "go", uuid.uuid4().hex
+    )
+    asyncio.run(store.create(record))
+    here = Path(__file__).parent
+    env = {
+        **os.environ,
+        "AGENT_SESSION_STORE_URI": postgres_uri,
+        "LONG_DIR": str(tmp_path),
+        "LONG_TASK": record.id,
+        "LONG_LEASE": "1.5",
+        "PYTHONPATH": os.pathsep.join([str(here), *sys.path]),
+    }
+    first = subprocess.Popen(  # noqa: S603 — our interpreter, our script
+        [sys.executable, str(here / "long_agent.py")],
+        env={**env, "LONG_HANG_AT": "2"},
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        _wait(lambda: (tmp_path / "ready").exists() or first.poll() is not None, "step 2", 60)
+        assert first.poll() is None, first.stderr.read()
+    finally:
+        first.send_signal(signal.SIGKILL)
+        first.wait(timeout=30)
+    assert first.returncode == -signal.SIGKILL
+
+    second = subprocess.run(  # noqa: S603
+        [sys.executable, str(here / "long_agent.py")],
+        env={**env, "LONG_HANG_AT": "0"},
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert second.returncode == 0, second.stderr
+    outcome = json.loads(second.stdout.strip().splitlines()[-1])
+    assert outcome["status"] == "completed", outcome
+    assert outcome["result"] == "final: step 1 done | step 2 done | step 3 done"
+    firings = (tmp_path / "firings").read_text().split()
+    assert firings == ["1", "2", "2", "3"], "a checkpointed step ran again"
+    row = asyncio.run(store.get(record.id))
+    assert row.attempts == 2
