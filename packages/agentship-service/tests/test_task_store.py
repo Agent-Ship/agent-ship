@@ -13,12 +13,27 @@ import uuid
 
 import pytest
 from agentship.context import Caller
-from agentship_service.background import InMemoryTaskStore, TaskRecord
+from agentship_service.background import (
+    InMemoryTaskStore,
+    PostgresTaskStore,
+    TaskRecord,
+    open_task_store,
+)
 
 
-@pytest.fixture(params=["memory"])
-async def store(request):
-    yield InMemoryTaskStore()
+@pytest.fixture(params=["memory", "postgres"])
+def store_uri(request) -> str | None:
+    """``None`` for the in-memory store; the migrated test database (or a skip) for Postgres."""
+    return None if request.param == "memory" else request.getfixturevalue("postgres_uri")
+
+
+@pytest.fixture
+async def store(store_uri):
+    """Each store under the same contract."""
+    s = open_task_store(store_uri)
+    yield s
+    if isinstance(s, PostgresTaskStore):
+        await s.aclose()
 
 
 def _record(tenant: str | None = None) -> TaskRecord:
@@ -155,3 +170,26 @@ async def test_the_in_memory_store_hands_out_copies() -> None:
     fetched = await store.get(record.id)
     fetched.status = "failed"
     assert (await store.get(record.id)).status == "pending"
+
+
+def test_the_store_follows_the_checkpointer_uri() -> None:
+    """Task rows and the checkpoints they resume from can never live in different places."""
+    assert isinstance(open_task_store(None), InMemoryTaskStore)
+    assert isinstance(open_task_store("postgresql://x@localhost/db"), PostgresTaskStore)
+
+
+async def test_postgres_rows_round_trip_json_and_timestamps(postgres_uri) -> None:
+    """Outcomes are ``jsonb`` and times are epoch floats, as the wire model expects them."""
+    pg = PostgresTaskStore(postgres_uri)
+    try:
+        record = _record()
+        await pg.create(record)
+        await _claim_this(pg, record)
+        done = await pg.finish(
+            record.id, "w1", status="completed", result={"n": [1, 2]}, resume_token={"t": 1}
+        )
+        assert (done.result, done.resume_token, done.scopes) == ({"n": [1, 2]}, {"t": 1}, ["*"])
+        assert done.updated_at >= done.created_at > 0
+        assert await pg.request_resume(record.id) is None, "a completed task was resumable"
+    finally:
+        await pg.aclose()

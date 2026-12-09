@@ -44,6 +44,12 @@ they were written before the project cut tagged releases.
   one conditional so two racing writers cannot both win, plus `InMemoryTaskStore`. A claim of a
   task whose lease lapsed hands it out in `resume` mode, so a dead worker's run continues from
   its checkpoint. Statuses gain `stopping`, `stopped` and `paused`. Not yet wired to `/v1/tasks`.
+- **Task rows survive a restart and are shared by every worker.** `PostgresTaskStore` keeps tasks
+  in a new `agent_tasks` table beside the checkpoints, created by the gated migration
+  `0003_agent_tasks` (`agentship db upgrade --allow-migrations`), never on boot. A claim is one
+  `UPDATE … WHERE id = (SELECT … FOR UPDATE SKIP LOCKED)`, so several workers poll one table and
+  no row is claimed twice. `open_task_store(AGENT_SESSION_STORE_URI)` picks it whenever the
+  checkpointer is Postgres, so a task and the checkpoints it resumes from live in one place.
 ### Changed
 - **The project had two visual identities and no way to tell which was current.** `branding/`
   carried a logo set that nothing in the tree referenced by the same name the README used, the
