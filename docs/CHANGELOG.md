@@ -24,6 +24,9 @@ they were written before the project cut tagged releases.
 ## [Unreleased]
 
 ### Added
+- **`agentship eval` CLI command (`agentship-cli`).** Runs any agent YAML spec against a `.jsonl`
+  or `.yaml` dataset offline or in CI with `--scorer`, `--judge-spec`, `--format table|json`,
+  `--output`, and `--min-pass-rate` exit-code gating.
 - **Built-in eval scorers and LLM-judge hook (`agentship.eval.scorers`).** Adds `exact`, `regex`,
   `json_fields` (supporting raw or markdown-fenced JSON), and `llm_judge` (accepting either a
   sync/async callable or a judge `AgentSpec` run through `build_agent`, failing closed on
