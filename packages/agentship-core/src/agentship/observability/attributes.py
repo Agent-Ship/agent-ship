@@ -15,6 +15,7 @@ from typing import Any
 from .semconv import (
     AS_COST_USD,
     AS_LATENCY_MS,
+    GEN_AI_PROVIDER_NAME,
     GEN_AI_RESPONSE_FINISH_REASONS,
     GEN_AI_RESPONSE_MODEL,
     GEN_AI_SYSTEM,
@@ -36,6 +37,7 @@ def usage_attributes(usage: Usage) -> dict[str, Any]:
     echoed model id leaves the key off rather than writing a misleading ``None``/zero.
     """
     attrs: dict[str, Any] = {
+        GEN_AI_PROVIDER_NAME: usage.provider,
         GEN_AI_SYSTEM: usage.provider,
         GEN_AI_USAGE_INPUT_TOKENS: usage.input_tokens,
         GEN_AI_USAGE_OUTPUT_TOKENS: usage.output_tokens,

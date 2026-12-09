@@ -24,6 +24,14 @@ they were written before the project cut tagged releases.
 ## [Unreleased]
 
 ### Changed
+- **Observability spans now follow OpenTelemetry GenAI semantic conventions.** Root agent spans are
+  named `invoke_agent <name>` (carrying `gen_ai.operation.name=invoke_agent`, `gen_ai.agent.name`,
+  and `gen_ai.conversation.id`), tool spans are named `execute_tool <name>` (carrying
+  `gen_ai.tool.call.arguments` and `gen_ai.tool.call.result` when `capture_content` is enabled),
+  and model spans emit `gen_ai.provider.name` alongside `gen_ai.system` so Jaeger, Phoenix, and
+  Langfuse render agent and tool spans natively. Legacy `agentship.*`, `thread_id`, and
+  `gen_ai.system` attributes remain emitted during the transition, and `TraceView` accepts both
+  GenAI and legacy span names.
 - **The project had two visual identities and no way to tell which was current.** `branding/`
   carried a logo set that nothing in the tree referenced by the same name the README used, the
   docs site was Material's stock teal with fonts fetched from Google, and Studio's tab icon was a

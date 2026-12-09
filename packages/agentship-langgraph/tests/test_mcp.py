@@ -154,14 +154,16 @@ async def test_a_real_mcp_tool_call_names_its_server_in_the_trace(monkeypatch):
             yield from walk(child)
 
     tool_spans = {
-        span.name: span for span in walk(observer.roots[0]) if span.name.startswith("tool.")
+        span.name: span for span in walk(observer.roots[0]) if semconv.is_tool_span(span.name)
     }
-    assert "tool.shout" in tool_spans, f"no MCP tool span recorded; saw {sorted(tool_spans)}"
-    assert "tool.calculator" in tool_spans, "the native tool must still be traced"
+    shout_key = semconv.tool_span("shout")
+    calc_key = semconv.tool_span("calculator")
+    assert shout_key in tool_spans, f"no MCP tool span recorded; saw {sorted(tool_spans)}"
+    assert calc_key in tool_spans, "the native tool must still be traced"
 
-    assert tool_spans["tool.shout"].attrs.get(semconv.AS_TOOL_MCP_SERVER) == "echo", (
+    assert tool_spans[shout_key].attrs.get(semconv.AS_TOOL_MCP_SERVER) == "echo", (
         "an MCP tool span must name the server that served it"
     )
-    assert semconv.AS_TOOL_MCP_SERVER not in tool_spans["tool.calculator"].attrs, (
+    assert semconv.AS_TOOL_MCP_SERVER not in tool_spans[calc_key].attrs, (
         "a native tool has no MCP server, and claiming one would be worse than saying nothing"
     )
