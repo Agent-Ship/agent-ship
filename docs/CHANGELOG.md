@@ -79,6 +79,12 @@ they were written before the project cut tagged releases.
   `{"event": "task.settled", "task": <TaskRef>}`, signed `X-AgentShip-Signature: sha256=<hex>`
   (HMAC-SHA256) when `AGENTSHIP_TASK_WEBHOOK_SECRET` is set. A failed delivery is retried with
   backoff, then dropped and logged; it never delays or fails the task (#96).
+- **Force-stop a background task that will not reach a step boundary.** `:stop?grace=N` drains
+  like a plain `:stop`, but a step still running `N` seconds later is cancelled: the task ends
+  `stopped` (or `cancelled`) with an `error` saying so, and `:resume` runs the interrupted step
+  again from the last checkpoint. The deadline is kept on the task row, so a stop sent through any
+  replica is enforced by whichever one runs the task. Postgres deployments need migration
+  `0004_agent_tasks_stop_deadline` (`agentship db upgrade --allow-migrations`) (#95).
 ### Changed
 - **The project had two visual identities and no way to tell which was current.** `branding/`
   carried a logo set that nothing in the tree referenced by the same name the README used, the

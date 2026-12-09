@@ -81,6 +81,9 @@ class TaskRecord:
     stop_requested: bool = False
     #: A ``:cancel`` of a running task: it stops like ``:stop`` but ends ``cancelled``.
     cancel_requested: bool = False
+    #: When a ``:stop?grace=`` turns into a force-stop: the turn is cancelled mid-step if it has
+    #: not reached a step boundary by then. ``None`` for a plain stop, which always waits.
+    stop_deadline: float | None = None
     created_at: float = field(default_factory=time.time)
     updated_at: float = field(default_factory=time.time)
 
@@ -131,7 +134,9 @@ class TaskStore(Protocol):
     async def finish(self, task_id: str, worker_id: str, **fields: Any) -> TaskRecord | None:
         """Write the outcome and release the lease — only if ``worker_id`` still holds it."""
 
-    async def request_stop(self, task_id: str, *, cancel: bool = False) -> TaskRecord | None:
+    async def request_stop(
+        self, task_id: str, *, cancel: bool = False, grace: float | None = None
+    ) -> TaskRecord | None:
         """``pending`` → ``stopped``/``cancelled``; ``running`` → ``stopping``; else ``None``."""
 
     async def request_resume(self, task_id: str, resume_value: Any = None) -> TaskRecord | None:
@@ -209,7 +214,9 @@ class InMemoryTaskStore:
                 return None
             return self._touch(row, worker_id=None, lease_expires_at=None, **fields)
 
-    async def request_stop(self, task_id: str, *, cancel: bool = False) -> TaskRecord | None:
+    async def request_stop(
+        self, task_id: str, *, cancel: bool = False, grace: float | None = None
+    ) -> TaskRecord | None:
         """Stop a pending task now, or flag a running one so its worker drains it."""
         async with self._lock:
             row = self._rows.get(task_id)
@@ -218,11 +225,15 @@ class InMemoryTaskStore:
             if row.status == "pending":
                 return self._touch(row, status="cancelled" if cancel else "stopped")
             if row.status in ("running", "stopping"):
+                deadline = row.stop_deadline
+                if grace is not None:
+                    deadline = min(deadline or float("inf"), time.time() + grace)
                 return self._touch(
                     row,
                     status="stopping",
                     stop_requested=True,
                     cancel_requested=row.cancel_requested or cancel,
+                    stop_deadline=deadline,
                 )
             return None
 
@@ -239,6 +250,7 @@ class InMemoryTaskStore:
                 resume_value=resume_value,
                 stop_requested=False,
                 cancel_requested=False,
+                stop_deadline=None,
                 error=None,
                 interrupt=None,
             )
@@ -288,7 +300,8 @@ _COLUMNS = (
     "id, tenant_id, user_id, scopes, agent, input, session_id, status, mode, resume_value, "
     "result, resume_token, interrupt, error, attempts, worker_id, "
     "extract(epoch FROM lease_expires_at), stop_requested, cancel_requested, "
-    "extract(epoch FROM created_at), extract(epoch FROM updated_at)"
+    "extract(epoch FROM created_at), extract(epoch FROM updated_at), "
+    "extract(epoch FROM stop_deadline)"
 )
 _JSON_FIELDS = ("resume_value", "result", "resume_token", "interrupt")
 
@@ -307,7 +320,7 @@ def _row(row: tuple | None) -> TaskRecord | None:
         return None
     (tid, tenant, user, scopes, agent, text, session, status, mode, resume_value, result,
      token, interrupt, error, attempts, worker, lease, stop, cancel, created,
-     updated) = row  # fmt: skip
+     updated, deadline) = row  # fmt: skip
     return TaskRecord(
         id=tid,
         tenant_id=tenant,
@@ -330,6 +343,7 @@ def _row(row: tuple | None) -> TaskRecord | None:
         cancel_requested=cancel,
         created_at=float(created),
         updated_at=float(updated),
+        stop_deadline=float(deadline) if deadline is not None else None,
     )
 
 
@@ -447,17 +461,22 @@ class PostgresTaskStore:
             (*params, task_id, worker_id),
         )
 
-    async def request_stop(self, task_id: str, *, cancel: bool = False) -> TaskRecord | None:
+    async def request_stop(
+        self, task_id: str, *, cancel: bool = False, grace: float | None = None
+    ) -> TaskRecord | None:
         """Stop a pending row at once, or flag a running one for its worker to drain."""
         return await self._one(
             f"UPDATE {TASKS_TABLE} SET "
             "status = CASE WHEN status = 'pending' THEN (CASE WHEN %s THEN 'cancelled' "
             "ELSE 'stopped' END) ELSE 'stopping' END, "
             "stop_requested = (status <> 'pending'), "
-            "cancel_requested = cancel_requested OR %s, updated_at = clock_timestamp() "
+            "cancel_requested = cancel_requested OR %s, updated_at = clock_timestamp(), "
+            "stop_deadline = CASE WHEN status <> 'pending' AND %s::float8 IS NOT NULL THEN "
+            "LEAST(COALESCE(stop_deadline, 'infinity'), clock_timestamp() + "
+            "make_interval(secs => %s::float8)) ELSE stop_deadline END "
             "WHERE id = %s AND status IN ('pending', 'running', 'stopping') "
             f"RETURNING {_COLUMNS}",
-            (cancel, cancel, task_id),
+            (cancel, cancel, grace, grace, task_id),
         )
 
     async def request_resume(self, task_id: str, resume_value: Any = None) -> TaskRecord | None:
@@ -466,7 +485,8 @@ class PostgresTaskStore:
 
         return await self._one(
             f"UPDATE {TASKS_TABLE} SET status = 'pending', mode = 'resume', resume_value = %s, "
-            "stop_requested = false, cancel_requested = false, error = NULL, interrupt = NULL, "
+            "stop_requested = false, cancel_requested = false, stop_deadline = NULL, error = NULL, "
+            "interrupt = NULL, "
             "updated_at = clock_timestamp() WHERE id = %s AND status = ANY(%s) "
             f"RETURNING {_COLUMNS}",
             (Jsonb(_jsonable(resume_value)), task_id, sorted(RESUMABLE)),
@@ -479,6 +499,20 @@ class PostgresTaskStore:
             f"WHERE id = %s AND status = ANY(%s) RETURNING {_COLUMNS}",
             (task_id, sorted(RESUMABLE)),
         )
+
+
+#: Applied by the ``0004_agent_tasks_stop_deadline`` migration: the force-stop deadline.
+TASKS_DDL_STOP_DEADLINE = (
+    f"ALTER TABLE {TASKS_TABLE} ADD COLUMN IF NOT EXISTS stop_deadline timestamptz"
+)
+
+
+async def add_stop_deadline_column(conninfo: str) -> None:
+    """Apply :data:`TASKS_DDL_STOP_DEADLINE`. Idempotent; called only from the gated migration."""
+    from psycopg import AsyncConnection
+
+    async with await AsyncConnection.connect(conninfo, autocommit=True) as conn:
+        await conn.execute(TASKS_DDL_STOP_DEADLINE)
 
 
 async def create_tasks_table(conninfo: str) -> None:
@@ -535,6 +569,9 @@ class TaskWorker:
         self._loop_task: asyncio.Task | None = None
         self._running: dict[str, tuple[asyncio.Task, StopSignal]] = {}
         self._closing = False
+        #: Force-stop timers of running tasks, and the tasks whose timer fired.
+        self._force_timers: dict[str, asyncio.TimerHandle] = {}
+        self._forced: set[str] = set()
 
     async def start(self) -> None:
         """Start the claim loop."""
@@ -544,11 +581,31 @@ class TaskWorker:
         """Look for work now rather than at the next poll (called when a task is enqueued)."""
         self._wake.set()
 
-    def notify_stop(self, task_id: str) -> None:
-        """Signal a task this worker is running to stop, without waiting for the heartbeat."""
+    def notify_stop(self, task_id: str, grace: float | None = None) -> None:
+        """Signal a task this worker is running to stop, without waiting for the heartbeat.
+
+        With ``grace``, a turn still inside a step ``grace`` seconds from now is force-stopped.
+        """
         entry = self._running.get(task_id)
         if entry is not None:
             entry[1].request("stop")
+            if grace is not None:
+                self._arm_force(task_id, time.time() + grace)
+
+    def _arm_force(self, task_id: str, deadline: float) -> None:
+        """Cancel ``task_id``'s turn at ``deadline`` (epoch seconds) unless it ends first."""
+        if task_id not in self._running or task_id in self._force_timers:
+            return
+        delay = max(0.0, deadline - time.time())
+        loop = asyncio.get_running_loop()
+        self._force_timers[task_id] = loop.call_later(delay, self._force, task_id)
+
+    def _force(self, task_id: str) -> None:
+        entry = self._running.get(task_id)
+        if entry is not None:
+            _log.warning("task %s reached no step boundary in its grace period; forcing", task_id)
+            self._forced.add(task_id)
+            entry[0].cancel()
 
     async def aclose(self) -> None:
         """Stop claiming, drain every running turn at its next step, and requeue it.
@@ -612,6 +669,10 @@ class TaskWorker:
                 return
             if stop:
                 signal.request("stop")
+                if record.id not in self._force_timers:
+                    fresh = await self.store.get(record.id)
+                    if fresh is not None and fresh.stop_deadline is not None:
+                        self._arm_force(record.id, fresh.stop_deadline)
 
     async def _execute(self, record: TaskRecord, signal: StopSignal) -> None:
         beat = asyncio.create_task(self._heartbeat(record, signal))
@@ -622,16 +683,45 @@ class TaskWorker:
             if finished is not None and finished.status in RESUMABLE | TERMINAL and self.on_settled:
                 self.on_settled(finished)
         except asyncio.CancelledError:
-            # Shutdown grace ran out. Leave the row as it is: the lease lapses and another
-            # worker resumes from the last checkpoint.
-            _log.warning("task %s cancelled mid-step at shutdown; it will be recovered", record.id)
+            if record.id in self._forced:
+                await self._settle_forced(record)
+            else:
+                # Shutdown grace ran out. Leave the row as it is: the lease lapses and another
+                # worker resumes from the last checkpoint.
+                _log.warning(
+                    "task %s cancelled mid-step at shutdown; it will be recovered", record.id
+                )
         except Exception:  # noqa: BLE001 - never lose the outcome write silently
             _log.exception("task %s: could not record its outcome", record.id)
         finally:
             beat.cancel()
+            if (timer := self._force_timers.pop(record.id, None)) is not None:
+                timer.cancel()
+            self._forced.discard(record.id)
             self._running.pop(record.id, None)
             self._slots.release()
             self.wake()
+
+    async def _settle_forced(self, record: TaskRecord) -> None:
+        """Record a force-stopped turn as ``stopped`` (or ``cancelled``), resumable as usual.
+
+        The step that was cut off left no checkpoint, so a ``:resume`` runs it again from the start.
+        """
+        fresh = await self.store.get(record.id)
+        cancelled = bool(fresh and fresh.cancel_requested)
+        finished = await self.store.finish(
+            record.id,
+            self.worker_id,
+            status="cancelled" if cancelled else "stopped",
+            mode="resume",
+            resume_value=None,
+            stop_requested=False,
+            stop_deadline=None,
+            error="force-stopped: no step boundary was reached within the grace period; "
+            "the interrupted step runs again on resume",
+        )
+        if finished is not None and self.on_settled:
+            self.on_settled(finished)
 
     async def _outcome(self, record: TaskRecord, signal: StopSignal) -> dict[str, Any]:
         """Run or resume the turn and translate how it ended into the row's new fields."""

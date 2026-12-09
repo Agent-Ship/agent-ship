@@ -173,6 +173,40 @@ async def test_a_lost_non_durable_run_fails_instead_of_running_twice() -> None:
     assert "not durable" in row.error
 
 
+async def _force_stop(*, through_heartbeat: bool) -> None:
+    """Stop with a short grace while step 1 never ends; then resume with the gate open."""
+    store = InMemoryTaskStore()
+    record = TaskRecord.new(Caller(user_id="u", tenant_id="t"), "worker", "go", None)
+    await store.create(record)
+    long_agent.GATE.clear()
+    worker = TaskWorker(store, _agents(), poll_interval=0.02, lease_seconds=0.3)
+    await worker.start()
+    while long_agent.FIRINGS != [1]:
+        await asyncio.sleep(0.01)
+    await store.request_stop(record.id, grace=0.2)
+    if not through_heartbeat:
+        worker.notify_stop(record.id, grace=0.2)
+    row = await _settled(store, record.id, reaching="stopped")
+    assert "force-stopped" in row.error
+    assert long_agent.FIRINGS == [1]
+    long_agent.GATE.set()
+    await store.request_resume(record.id)
+    worker.wake()
+    row = await _settled(store, record.id, reaching="completed")
+    await worker.aclose()
+    assert long_agent.FIRINGS == [1, 1, 2, 3], "the cut-off step was not run again on resume"
+
+
+async def test_a_stop_with_grace_cuts_off_a_step_that_never_ends() -> None:
+    """The step in flight is cancelled at the deadline; resume runs it again from the checkpoint."""
+    await _force_stop(through_heartbeat=False)
+
+
+async def test_a_graced_stop_from_another_replica_is_forced_through_the_heartbeat() -> None:
+    """No ``notify_stop``: the worker reads the deadline from the row, as a remote one would."""
+    await _force_stop(through_heartbeat=True)
+
+
 # --- Postgres: a real crash, recovered by a new process ---------------------------------------
 
 

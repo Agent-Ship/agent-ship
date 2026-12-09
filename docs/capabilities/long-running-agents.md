@@ -38,6 +38,7 @@ curl http://127.0.0.1:8000/v1/tasks/9f… -H "X-API-Key: $KEY"
 
 # Stop after the current step, then pick it up again later
 curl -X POST http://127.0.0.1:8000/v1/tasks/9f…:stop   -H "X-API-Key: $KEY"   # → stopping → stopped
+curl -X POST "http://127.0.0.1:8000/v1/tasks/9f…:stop?grace=30" -H "X-API-Key: $KEY"  # force after 30 s
 curl -X POST http://127.0.0.1:8000/v1/tasks/9f…:resume -H "X-API-Key: $KEY"   # → 202 pending → running
 
 # Watch it: one `status` event per change, until it settles
@@ -119,8 +120,10 @@ Postgres, a worker process `SIGKILL`ed mid-step whose task a new process finishe
 checkpointed step not run again), `test_task_store.py` (the store contract, in memory and on
 Postgres), and `agentship-langgraph/tests/test_drain_to_stop.py` (the step-boundary stop).
 
-- **Stop granularity is one step.** A single long model or tool call is not interrupted; the stop
-  lands after it. There is no force-stop verb yet.
+- **A plain stop waits for the step in flight.** A single long model or tool call is not
+  interrupted; the stop lands after it. `:stop?grace=N` cuts the step off after `N` seconds
+  instead, and that step runs again on resume. A stop sent through another replica reaches the
+  worker on its next heartbeat (every lease/3), so the force can land up to that much late.
 - **At-least-once per step after a crash.** The step a dead worker was in is re-run. Side-effecting
   tools are covered by the [idempotency ledger](durable-resume.md); plain tools are not.
 - **Webhooks are best-effort.** A delivery is retried, then dropped and logged; a receiver that

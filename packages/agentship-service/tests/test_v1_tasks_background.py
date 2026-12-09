@@ -240,3 +240,10 @@ def test_a_settled_task_streams_one_event_and_another_tenant_none() -> None:
         assert [e["status"] for e in _events(client, task_id)] == ["completed"]
         resp = client.get(f"/v1/tasks/{task_id}:events", headers={"x-api-key": "beta"})
         assert resp.status_code == 404
+
+
+def test_a_negative_grace_is_rejected() -> None:
+    client = _client(run_tasks=False)
+    task_id = _create(client)
+    resp = client.post(f"/v1/tasks/{task_id}:stop?grace=-1", headers={"x-api-key": "acme"})
+    assert resp.status_code == 422

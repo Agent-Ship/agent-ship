@@ -19,7 +19,7 @@ from agentship.auth import authorize
 from agentship.context import Caller
 from agentship.errors import CapabilityError
 from agentship.tenancy import current_tenant_id, guard_tenant
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sse_starlette.sse import EventSourceResponse
 
 from ..background import RESUMABLE, TERMINAL, TaskRecord, TaskStore, TaskWorker
@@ -163,6 +163,11 @@ async def get_task(
 async def stop_task(
     task_id: str,
     request: Request,
+    grace: float | None = Query(
+        default=None,
+        ge=0,
+        description="Seconds to wait for a step boundary before force-stopping mid-step.",
+    ),
     caller: Caller = Depends(get_caller),
     store: TaskStore = Depends(get_tasks),
 ) -> TaskRef:
@@ -170,15 +175,17 @@ async def stop_task(
 
     A pending task stops at once. A running one moves to ``stopping`` and becomes ``stopped`` when
     its worker reaches the next step boundary — the step in flight is finished and checkpointed,
-    never torn in half. 409 for a task that has already ended.
+    never torn in half. With ``?grace=N``, a step still running ``N`` seconds later is cut off
+    instead: the task ends ``stopped`` with an ``error`` saying so, and ``:resume`` runs that step
+    again from the last checkpoint. 409 for a task that has already ended.
     """
     record = await _guarded(store, task_id)
     authorize(caller, agent=record.agent, verb="invoke")
-    updated = await store.request_stop(task_id)
+    updated = await store.request_stop(task_id, grace=grace)
     if updated is None:
         raise _conflict(record, "stopped")
     if (worker := _worker(request)) is not None:
-        worker.notify_stop(task_id)
+        worker.notify_stop(task_id, grace=grace)
     _settled(request, updated)
     return task_ref(updated)
 

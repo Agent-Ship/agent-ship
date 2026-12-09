@@ -193,3 +193,18 @@ async def test_postgres_rows_round_trip_json_and_timestamps(postgres_uri) -> Non
         assert await pg.request_resume(record.id) is None, "a completed task was resumable"
     finally:
         await pg.aclose()
+
+
+async def test_a_stop_with_grace_sets_a_deadline_that_only_shortens_and_resume_clears(store):
+    """``:stop?grace=`` records when to force; a second, longer grace never pushes it back."""
+    record = _record()
+    await store.create(record)
+    await _claim_this(store, record)
+    assert (await store.request_stop(record.id)).stop_deadline is None
+    before = time.time()
+    graced = await store.request_stop(record.id, grace=30)
+    assert before + 29 < graced.stop_deadline < time.time() + 31
+    later = await store.request_stop(record.id, grace=300)
+    assert later.stop_deadline == pytest.approx(graced.stop_deadline)
+    await store.finish(record.id, "w1", status="stopped", stop_requested=False, stop_deadline=None)
+    assert (await store.request_resume(record.id)).stop_deadline is None
