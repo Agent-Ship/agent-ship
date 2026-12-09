@@ -20,11 +20,12 @@ from pathlib import Path
 from agentship.auth import AuthProvider
 from fastapi import FastAPI
 from fastapi.openapi.docs import get_redoc_html, get_swagger_ui_html
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse
 from starlette.middleware.cors import CORSMiddleware
 
 from .build_info import build_info
 from .errors import install_error_handlers
+from .metrics import PROMETHEUS_CONTENT_TYPE, render_prometheus_metrics
 from .middleware import (
     AuthMiddleware,
     ProblemFallbackMiddleware,
@@ -109,6 +110,12 @@ def create_app(
                 "data_dir": data_dir or None,
             },
         )
+
+    @app.get("/metrics", include_in_schema=False)
+    async def metrics() -> PlainTextResponse:
+        """Unauthenticated Prometheus metrics endpoint for KEDA and cluster scraping."""
+        body = await render_prometheus_metrics(app)
+        return PlainTextResponse(body, media_type=PROMETHEUS_CONTENT_TYPE)
 
     @app.get("/docs", include_in_schema=False)
     async def swagger_ui() -> HTMLResponse:

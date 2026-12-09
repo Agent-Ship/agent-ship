@@ -7,7 +7,9 @@ metadata:
     {{- include "agentship.labels" . | nindent 4 }}
     app.kubernetes.io/component: worker
 spec:
+  {{- if not .Values.keda.enabled }}
   replicas: {{ .Values.worker.replicaCount }}
+  {{- end }}
   selector:
     matchLabels:
       {{- include "agentship.selectorLabels" . | nindent 6 }}

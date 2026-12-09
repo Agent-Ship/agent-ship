@@ -93,6 +93,18 @@ kagent:
   enabled: false
   description: "AgentShip self-hosted declarative agent runtime"
 
+# CNCF KEDA ScaledObject to autoscale background-task workers from zero on queued tasks
+# (requires worker.enabled=true, KEDA operator, and Prometheus scraping /metrics).
+keda:
+  enabled: false
+  minReplicaCount: 0
+  maxReplicaCount: 10
+  pollingInterval: 15
+  cooldownPeriod: 60
+  threshold: "1"
+  prometheusAddress: http://prometheus-operated.monitoring.svc:9090
+  query: ""
+
 env: []
 envFrom: []
 

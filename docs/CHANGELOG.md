@@ -24,6 +24,11 @@ they were written before the project cut tagged releases.
 ## [Unreleased]
 
 ### Added
+- **Prometheus task metrics (`GET /metrics`) and KEDA worker `ScaledObject`.** `agentship-service`
+  now serves an unauthenticated Prometheus text-format `GET /metrics` endpoint exposing
+  `agentship_tasks_pending`, `agentship_tasks_running`, and `agentship_agents_loaded` (supporting
+  both sync and async task stores). The Helm chart adds an opt-in `keda.sh/v1alpha1` `ScaledObject`
+  (`worker.enabled=true`, `keda.enabled=true`) to scale background workers from zero on queued tasks.
 - **Kubernetes deployment capability page and `kind` CI smoke test.** Added
   `docs/capabilities/kubernetes-deployment.md` and `.github/workflows/helm-smoke.yml`, which lints
   and renders every chart profile and installs `deploy/charts/agentship` into a live `kind` cluster

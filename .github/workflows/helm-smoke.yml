@@ -34,6 +34,7 @@ jobs:
           helm template smoke deploy/charts/agentship --set cnpg.enabled=true --set worker.enabled=true > /dev/null
           helm template smoke deploy/charts/agentship --set otelCollector.enabled=true --set metrics.serviceMonitor.enabled=true > /dev/null
           helm template smoke deploy/charts/agentship --set kagent.enabled=true > /dev/null
+          helm template smoke deploy/charts/agentship --set worker.enabled=true --set keda.enabled=true > /dev/null
 
   kind-smoke:
     name: kind cluster smoke test

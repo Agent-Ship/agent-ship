@@ -84,6 +84,8 @@ when placing agentgateway in front of AgentShip (full gateway chart wiring is tr
 - **Verified in CI:** `.github/workflows/helm-smoke.yml` lints the chart, renders all option
   profiles, installs into a live `kind` cluster, invokes `/v1/agents/hello:invoke`, checks
   `/readyz` and `/.well-known/agents.json`, and verifies spans reach the in-cluster OTel Collector.
-- **Background worker autoscaling:** `worker.enabled=true` deploys a separate worker Deployment
-  (`AGENTSHIP_RUN_TASKS=1`). KEDA scale-to-zero and Prometheus task queue metrics land once the
-  `/v1/tasks` background worker stack (#102) merges.
+- **Background worker autoscaling (KEDA):** Enable `worker.enabled=true` and `keda.enabled=true`
+  with `metrics.serviceMonitor.enabled=true` to render a `keda.sh/v1alpha1` `ScaledObject` that
+  scales the worker Deployment from `0` to `keda.maxReplicaCount` on `agentship_tasks_pending`
+  scraped from `GET /metrics`. Multi-pod Postgres task draining activates once the `/v1/tasks`
+  background worker stack (#102) merges.
