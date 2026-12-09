@@ -24,6 +24,10 @@ they were written before the project cut tagged releases.
 ## [Unreleased]
 
 ### Added
+- **Postgres + pgvector memory store and `0003_agent_memories` migration** (#114). Added
+  `PostgresMemoryStore` and `open_memory_store` behind the `Memory` port, using pgvector cosine
+  similarity when an `Embedder` is configured and Postgres full-text ranking otherwise, with
+  strict `(tenant_id, user_id)` SQL scoping and gated DDL under `agentship db upgrade`.
 - **Long-term memory port, in-memory store, and `memory:` spec block** (#114). Added the
   vendor-free `Memory` port (`store`, `recall`, `forget`), `MemoryRecord` (with optional
   bitemporal fields reserved for #115), `InMemoryStore` partitioned strictly by
