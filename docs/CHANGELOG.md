@@ -28,6 +28,10 @@ they were written before the project cut tagged releases.
   `GeneratedImage` values (bytes, MIME type, size, model, revised prompt, cost), picked by a
   `provider/model` string through the `IMAGE_MODELS` registry. `fake/<anything>` draws
   deterministic PNGs for tests and offline runs. First of the image-generation stack (ADR 0008).
+- **Generated images have somewhere to go that is not the conversation.** An `ImageSink` stores
+  each image and returns a `StoredImage` reference, and is handed the turn's `RunContext`.
+  `FileImageSink` (the default, under `AGENTSHIP_MEDIA_DIR`) and `HttpUploadSink` (POSTs the raw
+  bytes with configured headers and reads back an asset id) ship.
 
 ### Changed
 - **The project had two visual identities and no way to tell which was current.** `branding/`
