@@ -24,6 +24,11 @@ they were written before the project cut tagged releases.
 ## [Unreleased]
 
 ### Added
+- **CloudNativePG `Cluster` and migrations Job in the Helm chart.** Setting `cnpg.enabled=true`
+  provisions a CNCF CloudNativePG Postgres cluster and wires its generated `<release>-pg-app`
+  secret into `AGENT_SESSION_STORE_URI`. A Helm hook Job (`migrations.enabled=true`) runs
+  `agentship db upgrade --allow-migrations` automatically whenever CNPG or an external Postgres
+  secret is configured.
 - **Core Helm chart for self-hosted Kubernetes (`deploy/charts/agentship`).** Deploys the
   AgentShip API Deployment, optional background-task worker Deployment (`AGENTSHIP_RUN_TASKS`),
   Service, liveness/readiness probes, inline agent ConfigMap, Secret/existingSecret wiring, and

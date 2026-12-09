@@ -49,6 +49,26 @@ database:
   existingSecret: ""
   existingSecretKey: uri
 
+# CNCF CloudNativePG operator-managed Postgres Cluster (requires the CNPG operator).
+# When enabled, CNPG creates secret `<fullname>-pg-app` (key `uri`) wired automatically
+# into AGENT_SESSION_STORE_URI and the migrations Job.
+cnpg:
+  enabled: false
+  instances: 1
+  imageName: ghcr.io/cloudnative-pg/postgresql:16
+  database: agentship
+  owner: agentship
+  storage:
+    size: 10Gi
+    storageClass: ""
+  resources: {}
+
+# Runs `agentship db upgrade --allow-migrations` as a Helm hook Job whenever Postgres is configured.
+migrations:
+  enabled: true
+  hook: "post-install,pre-upgrade"
+  backoffLimit: 10
+
 env: []
 envFrom: []
 

@@ -40,6 +40,24 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- printf "%s:%s" .Values.image.repository $tag -}}
 {{- end -}}
 
+{{- define "agentship.databaseSecretName" -}}
+{{- if .Values.cnpg.enabled -}}
+{{- printf "%s-pg-app" (include "agentship.fullname" .) -}}
+{{- else if .Values.database.existingSecret -}}
+{{- .Values.database.existingSecret -}}
+{{- else if .Values.database.url -}}
+{{- include "agentship.fullname" . -}}
+{{- end -}}
+{{- end -}}
+
+{{- define "agentship.databaseSecretKey" -}}
+{{- if .Values.cnpg.enabled -}}
+uri
+{{- else -}}
+{{- .Values.database.existingSecretKey -}}
+{{- end -}}
+{{- end -}}
+
 {{- define "agentship.commonEnv" -}}
 - name: PORT
   value: {{ .Values.service.port | quote }}
@@ -64,12 +82,13 @@ app.kubernetes.io/instance: {{ .Release.Name }}
       name: {{ .Values.auth.existingSecret | default (include "agentship.fullname" .) }}
       key: {{ .Values.auth.existingSecretKey }}
 {{- end }}
-{{- if or .Values.database.existingSecret .Values.database.url }}
+{{- $dbSecret := include "agentship.databaseSecretName" . }}
+{{- if $dbSecret }}
 - name: AGENT_SESSION_STORE_URI
   valueFrom:
     secretKeyRef:
-      name: {{ .Values.database.existingSecret | default (include "agentship.fullname" .) }}
-      key: {{ .Values.database.existingSecretKey }}
+      name: {{ $dbSecret }}
+      key: {{ include "agentship.databaseSecretKey" . }}
 {{- end }}
 {{- with .Values.env }}
 {{ toYaml . }}
