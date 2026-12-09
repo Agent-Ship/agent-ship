@@ -16,6 +16,16 @@ import logging
 from typing import TYPE_CHECKING, Any
 
 from agentship.memory import Embedder, FactExtractor, MemoryRecord, open_memory_store
+from agentship.observability import SpanKind, get_observer
+from agentship.observability.semconv import (
+    AS_MEMORY_COUNT,
+    AS_MEMORY_LIMIT,
+    AS_MEMORY_STORE,
+    OI_INPUT_VALUE,
+    OI_OUTPUT_VALUE,
+    SPAN_MEMORY_RECALL,
+    SPAN_MEMORY_WRITE,
+)
 from langchain_core.messages import HumanMessage, SystemMessage
 
 if TYPE_CHECKING:
@@ -106,6 +116,10 @@ def _embedder_for(spec: MemorySpec) -> Embedder | None:
     return LiteLLMEmbedder(spec.embedding_model) if spec.embedding_model else None
 
 
+def _capture_content(observer: Any) -> bool:
+    return bool(getattr(observer, "capture_content", False))
+
+
 async def recall_for_turn(
     spec: MemorySpec | None,
     conninfo: str | None,
@@ -115,12 +129,27 @@ async def recall_for_turn(
     """Recall up to ``spec.recall_limit`` memories for ``ctx.memory_scope`` (fail-open)."""
     if spec is None or not spec.enabled:
         return []
-    try:
-        async with open_memory_store(spec.store, conninfo, embedder=_embedder_for(spec)) as store:
-            return await store.recall(ctx.memory_scope, query, limit=spec.recall_limit)
-    except Exception:  # noqa: BLE001 — memory recall must never break a turn
-        _log.warning("memory recall failed for agent=%s", ctx.agent_name, exc_info=True)
-        return []
+    observer = get_observer()
+    attrs: dict[str, Any] = {
+        AS_MEMORY_STORE: spec.store,
+        AS_MEMORY_LIMIT: spec.recall_limit,
+    }
+    if _capture_content(observer):
+        attrs[OI_INPUT_VALUE] = query
+    with observer.span(SPAN_MEMORY_RECALL, SpanKind.INTERNAL, attrs) as span:
+        try:
+            async with open_memory_store(
+                spec.store, conninfo, embedder=_embedder_for(spec)
+            ) as store:
+                records = await store.recall(ctx.memory_scope, query, limit=spec.recall_limit)
+        except Exception as exc:  # noqa: BLE001 — memory recall must never break a turn
+            span.set_error(exc)
+            _log.warning("memory recall failed for agent=%s", ctx.agent_name, exc_info=True)
+            return []
+        span.set_attribute(AS_MEMORY_COUNT, len(records))
+        if _capture_content(observer):
+            span.set_attribute(OI_OUTPUT_VALUE, json.dumps([r.content for r in records]))
+        return records
 
 
 async def write_after_turn(
@@ -136,15 +165,22 @@ async def write_after_turn(
         return []
     if not assistant_text.strip():
         return []
-    try:
-        facts = await extractor.extract(user_text, assistant_text)
-        if not facts:
+    observer = get_observer()
+    with observer.span(SPAN_MEMORY_WRITE, SpanKind.INTERNAL, {AS_MEMORY_STORE: spec.store}) as span:
+        try:
+            facts = await extractor.extract(user_text, assistant_text)
+            saved: list[MemoryRecord] = []
+            if facts:
+                async with open_memory_store(
+                    spec.store, conninfo, embedder=_embedder_for(spec)
+                ) as store:
+                    for fact in facts:
+                        saved.append(await store.store(ctx.memory_scope, fact))
+        except Exception as exc:  # noqa: BLE001 — memory extraction/write must never break a turn
+            span.set_error(exc)
+            _log.warning("memory write failed for agent=%s", ctx.agent_name, exc_info=True)
             return []
-        saved: list[MemoryRecord] = []
-        async with open_memory_store(spec.store, conninfo, embedder=_embedder_for(spec)) as store:
-            for fact in facts:
-                saved.append(await store.store(ctx.memory_scope, fact))
+        span.set_attribute(AS_MEMORY_COUNT, len(saved))
+        if _capture_content(observer):
+            span.set_attribute(OI_OUTPUT_VALUE, json.dumps([r.content for r in saved]))
         return saved
-    except Exception:  # noqa: BLE001 — memory extraction/write must never break a turn
-        _log.warning("memory write failed for agent=%s", ctx.agent_name, exc_info=True)
-        return []
