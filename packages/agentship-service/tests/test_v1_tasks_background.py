@@ -184,3 +184,59 @@ def test_cancel_of_a_running_task_stops_it_for_good() -> None:
         _until(client, task_id, "cancelled")
         resp = client.post(f"/v1/tasks/{task_id}:resume", headers={"x-api-key": "acme"})
         assert resp.status_code == 409
+
+
+def _events(client: TestClient, task_id: str, key: str = "acme", on_first=None) -> list[dict]:
+    """Read a task's ``:events`` stream to its end; ``on_first`` runs after the first event."""
+    client.app.state.task_event_interval = 0.02
+    events: list[dict] = []
+    with client.stream("GET", f"/v1/tasks/{task_id}:events", headers={"x-api-key": key}) as resp:
+        assert resp.status_code == 200, resp.read()
+        for line in resp.iter_lines():
+            if line.startswith("data:"):
+                events.append(json.loads(line[len("data:") :]))
+                if len(events) == 1 and on_first is not None:
+                    on_first()
+    return events
+
+
+def test_events_stream_a_running_task_until_it_completes() -> None:
+    """One event per visible change, ending with the outcome — no polling, no repeated frames."""
+    long_agent.GATE.clear()
+    with _client() as client:
+        task_id = _create(client)
+        _wait(lambda: long_agent.FIRINGS == [1], "step 1 to start")
+        events = _events(client, task_id, on_first=long_agent.GATE.set)
+    statuses = [e["status"] for e in events]
+    assert statuses[0] == "running" and statuses[-1] == "completed", statuses
+    assert events[-1]["result"] == "final: step 1 done | step 2 done | step 3 done"
+    assert all(a != b for a, b in zip(events, events[1:], strict=False)), "a frame was repeated"
+
+
+def test_events_follow_a_stop_and_end_when_the_task_is_stopped() -> None:
+    """The stop reaches the stream and the stream ends at ``stopped``.
+
+    ``stopping`` may be coalesced away: a state that lasts less than one read is not replayed.
+    """
+    long_agent.GATE.clear()
+    with _client() as client:
+        task_id = _create(client)
+        _wait(lambda: long_agent.FIRINGS == [1], "step 1 to start")
+
+        def stop() -> None:
+            client.post(f"/v1/tasks/{task_id}:stop", headers={"x-api-key": "acme"})
+            long_agent.GATE.set()
+
+        statuses = [e["status"] for e in _events(client, task_id, on_first=stop)]
+    assert statuses[0] == "running" and statuses[-1] == "stopped", statuses
+    assert set(statuses) <= {"running", "stopping", "stopped"}, statuses
+
+
+def test_a_settled_task_streams_one_event_and_another_tenant_none() -> None:
+    """A finished task yields its final state and closes; another tenant gets a 404."""
+    with _client() as client:
+        task_id = _create(client, agent="echo")
+        _until(client, task_id, "completed")
+        assert [e["status"] for e in _events(client, task_id)] == ["completed"]
+        resp = client.get(f"/v1/tasks/{task_id}:events", headers={"x-api-key": "beta"})
+        assert resp.status_code == 404

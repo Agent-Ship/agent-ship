@@ -40,6 +40,9 @@ curl http://127.0.0.1:8000/v1/tasks/9f… -H "X-API-Key: $KEY"
 curl -X POST http://127.0.0.1:8000/v1/tasks/9f…:stop   -H "X-API-Key: $KEY"   # → stopping → stopped
 curl -X POST http://127.0.0.1:8000/v1/tasks/9f…:resume -H "X-API-Key: $KEY"   # → 202 pending → running
 
+# Watch it: one `status` event per change, until it settles
+curl -N http://127.0.0.1:8000/v1/tasks/9f…:events -H "X-API-Key: $KEY"
+
 # Answer a HITL pause
 curl -X POST http://127.0.0.1:8000/v1/tasks/9f…:resume -H "X-API-Key: $KEY" \
   -H "Content-Type: application/json" -d '{"resume_value": {"approved": true}}'
@@ -113,7 +116,7 @@ Postgres), and `agentship-langgraph/tests/test_drain_to_stop.py` (the step-bound
   lands after it. There is no force-stop verb yet.
 - **At-least-once per step after a crash.** The step a dead worker was in is re-run. Side-effecting
   tools are covered by the [idempotency ledger](durable-resume.md); plain tools are not.
-- **Status is polled.** No SSE/webhook for task events yet.
+- **No webhooks yet.** A client follows a task over `:events` (SSE) or by polling.
 - **LangGraph only.** The echo engine finishes instantly and ignores the signal; ADK (P27) will
   need its own bridge to `StopSignal`.
 - **No retention.** Finished task rows, like ledger rows, are never pruned.

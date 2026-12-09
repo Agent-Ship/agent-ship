@@ -2,8 +2,9 @@
 
 ``POST /v1/tasks`` returns ``202`` with a ``pending`` handle and never waits for the turn; a
 :class:`~agentship_service.background.TaskWorker` runs it. ``GET /v1/tasks/{id}`` shows where it
-is. ``:stop`` asks the run to stop after the step it is in (its progress is already checkpointed);
-``:resume`` continues it from there; ``:cancel`` ends it for good.
+is, and ``GET /v1/tasks/{id}:events`` streams it as Server-Sent Events. ``:stop`` asks the run to
+stop after the step it is in (its progress is already checkpointed); ``:resume`` continues it from
+there; ``:cancel`` ends it for good.
 
 Tenant isolation is unchanged from the skeleton this replaces: every task is stamped with the
 creating caller's tenant and every read or write runs ``guard_tenant``, so another tenant's task is
@@ -12,18 +13,24 @@ hidden as 404 on a read and refused as 403 on a write.
 
 from __future__ import annotations
 
+import asyncio
+
 from agentship.auth import authorize
 from agentship.context import Caller
 from agentship.errors import CapabilityError
 from agentship.tenancy import current_tenant_id, guard_tenant
 from fastapi import APIRouter, Depends, HTTPException, Request, status
+from sse_starlette.sse import EventSourceResponse
 
-from ..background import TERMINAL, TaskRecord, TaskStore, TaskWorker
+from ..background import RESUMABLE, TERMINAL, TaskRecord, TaskStore, TaskWorker
 from ..middleware import get_caller
 from ..models.v1 import TaskCreateRequest, TaskRef, TaskResumeRequest
 from ._common import get_agents, resolve_agent
 
 router = APIRouter(prefix="/v1/tasks", tags=["tasks"])
+
+#: Where a task rests until someone acts on it; an event stream ends once one is reached.
+SETTLED = TERMINAL | RESUMABLE
 
 
 def get_tasks(request: Request) -> TaskStore:
@@ -96,6 +103,43 @@ async def list_tasks(
 ) -> list[TaskRef]:
     """List the tasks owned by the caller's tenant (never another tenant's)."""
     return [_ref(r) for r in await store.for_tenant(current_tenant_id())]
+
+
+@router.get("/{task_id}:events")
+async def task_events(
+    task_id: str,
+    request: Request,
+    _caller: Caller = Depends(get_caller),
+    store: TaskStore = Depends(get_tasks),
+) -> EventSourceResponse:
+    """Stream a task as Server-Sent ``status`` events until it settles, instead of polling.
+
+    Each event's data is the task's :class:`TaskRef`. The first is sent at once; another follows
+    whenever anything a client can see changes (a lease renewal alone is not a change); a state
+    shorter than one read of the store may be skipped, never a settled one. The stream
+    ends after the event for a settled status — ``stopped``, ``paused``, ``failed``, ``completed``
+    or ``cancelled``; after a ``:resume``, open it again. It reads the shared store, so it follows
+    a task whichever replica runs it. Declared before ``/{task_id}``, which would otherwise match.
+    """
+    record = await _guarded(store, task_id)
+    interval: float = getattr(request.app.state, "task_event_interval", 0.5)
+
+    async def frames():
+        """Yield one ``status`` event per visible change; stop once the task settles."""
+        current: TaskRecord | None = record
+        last: dict | None = None
+        while current is not None:
+            ref = _ref(current)
+            seen = ref.model_dump(exclude={"updated_at"})
+            if seen != last:
+                last = seen
+                yield {"event": "status", "data": ref.model_dump_json()}
+            if current.status in SETTLED:
+                return
+            await asyncio.sleep(interval)
+            current = await store.get(task_id)
+
+    return EventSourceResponse(frames())
 
 
 @router.get("/{task_id}", response_model=TaskRef)

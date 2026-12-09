@@ -70,6 +70,10 @@ they were written before the project cut tagged releases.
   limits of this first slice; [ADR-0011](decisions/0011-background-runs-on-postgres-with-drain-to-stop.md)
   records why tasks live in Postgres beside the checkpoints and stop by draining rather than
   adopting Temporal, Celery or LangGraph's Agent Server.
+- **Follow a background task without polling.** `GET /v1/tasks/{id}:events` streams the task as
+  Server-Sent `status` events, one per visible change, each carrying its `TaskRef`, and ends once
+  the task settles (`stopped`, `paused`, `failed`, `completed`, `cancelled`). It reads the shared
+  task store, so it follows a task whichever replica runs it. Webhooks are next (#96).
 ### Changed
 - **The project had two visual identities and no way to tell which was current.** `branding/`
   carried a logo set that nothing in the tree referenced by the same name the README used, the
