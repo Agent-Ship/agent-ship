@@ -291,3 +291,129 @@ def test_markup_in_a_reply_cannot_become_markup_on_the_page() -> None:
     html = _render_markdown("<img src=x onerror=alert(1)> and <b>bold</b>")
     assert "<img" not in html and "<b>" not in html
     assert "&lt;img" in html
+
+
+def _render_a2ui(messages: list[dict]) -> str:
+    """Execute Studio's A2UI 1.0 reducer and HTML renderer under node."""
+    import json
+    import shutil
+    import subprocess
+
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("needs node to run the page's own JavaScript")
+
+    page = STUDIO_PAGE.read_text(encoding="utf-8")
+    escape = page[page.index("function escapeHtml") :]
+    escape = escape[: escape.index("\n}\n") + 2]
+    start = page.index("function a2uiResolvePath(")
+    end = page.index("function mountA2UISurfaces(")
+    driver = (
+        f"const surfaces = {{}};\n"
+        f"for (const m of {json.dumps(messages)}) applyA2UIMessage(surfaces, m);\n"
+        f"process.stdout.write(Object.values(surfaces).map(renderA2UISurfaceHtml).join(''));\n"
+    )
+    script = f"{escape}\n{page[start:end]}\n{driver}"
+    return subprocess.run(
+        [node, "-e", script], capture_output=True, text=True, check=True, timeout=30
+    ).stdout
+
+
+def test_studio_a2ui_renders_progressive_surface_updates_and_data_binding() -> None:
+    """createSurface + updateComponents + updateDataModel render Basic Catalog components."""
+    html = _render_a2ui(
+        [
+            {
+                "version": "1.0",
+                "createSurface": {
+                    "surfaceId": "intake",
+                    "components": [
+                        {"id": "root", "component": "Column", "children": ["hdr", "card"]},
+                        {"id": "hdr", "component": "Text", "usageHint": "h2", "text": "Intake"},
+                        {"id": "card", "component": "Card", "child": "name"},
+                        {
+                            "id": "name",
+                            "component": "TextField",
+                            "label": "Patient",
+                            "value": {"path": "/patient/name"},
+                        },
+                    ],
+                    "dataModel": {"patient": {"name": "Ada"}},
+                },
+            },
+            {
+                "version": "1.0",
+                "updateComponents": {
+                    "surfaceId": "intake",
+                    "components": [
+                        {
+                            "id": "root",
+                            "component": "Column",
+                            "children": ["hdr", "card", "go"],
+                        },
+                        {
+                            "id": "go",
+                            "component": "Button",
+                            "label": "Submit",
+                            "action": {"name": "submit_intake"},
+                        },
+                    ],
+                },
+            },
+            {
+                "version": "1.0",
+                "updateDataModel": {
+                    "surfaceId": "intake",
+                    "path": "/patient/name",
+                    "value": "Grace",
+                },
+            },
+        ]
+    )
+    assert 'data-surface-id="intake"' in html
+    assert "<h2>Intake</h2>" in html
+    assert 'value="Grace"' in html
+    assert 'data-a2ui-action="submit_intake"' in html
+
+
+def test_studio_a2ui_escapes_html_blocks_unsafe_image_urls_and_handles_delete() -> None:
+    """XSS payloads are escaped, javascript: URLs are dropped, and deleteSurface removes it."""
+    html = _render_a2ui(
+        [
+            {
+                "version": "1.0",
+                "createSurface": {
+                    "surfaceId": "s1",
+                    "components": [
+                        {
+                            "id": "root",
+                            "component": "Column",
+                            "children": ["t", "img", "unk"],
+                        },
+                        {"id": "t", "component": "Text", "text": "<script>alert(1)</script>"},
+                        {"id": "img", "component": "Image", "url": "javascript:alert(1)"},
+                        {"id": "unk", "component": "FancyChart"},
+                    ],
+                },
+            }
+        ]
+    )
+    assert "<script>" not in html and "&lt;script&gt;" in html
+    assert "javascript:" not in html
+    assert "[A2UI: FancyChart]" in html
+
+    empty = _render_a2ui(
+        [
+            {"version": "1.0", "createSurface": {"surfaceId": "s1", "components": []}},
+            {"version": "1.0", "deleteSurface": {"surfaceId": "s1"}},
+        ]
+    )
+    assert empty == ""
+
+
+def test_studio_wires_a2ui_in_both_stream_and_invoke() -> None:
+    """Both :stream and :invoke responses pass A2UI envelopes to mountA2UISurfaces."""
+    page = STUDIO_PAGE.read_text(encoding="utf-8")
+    assert 'frame.type === "a2ui"' in page
+    assert "Array.isArray(body.a2ui)" in page
+    assert "mountA2UISurfaces(" in page

@@ -24,6 +24,10 @@ they were written before the project cut tagged releases.
 ## [Unreleased]
 
 ### Added
+- **Studio A2UI 1.0 Basic Catalog renderer.** AgentShip Studio (`/studio`) now renders
+  `a2ui` SSE frames and `InvokeResponse.a2ui` envelopes inline beneath the agent's prose reply,
+  supporting progressive surface updates (`createSurface`, `updateComponents`, `updateDataModel`,
+  `deleteSurface`), forms/buttons with live data-model binding, XSS escaping, and an `a2ui` badge.
 - **A2UI 1.0 transport over REST, SSE, WebSocket, and A2A.** `InvokeResponse.a2ui` carries
   out-of-band A2UI 1.0 envelopes, SSE `:stream` and WebSocket `/live` emit typed `a2ui` frames,
   and A2A advertises `https://a2ui.org/a2a-extension/a2ui/v1.0` on Agent Cards while delivering
