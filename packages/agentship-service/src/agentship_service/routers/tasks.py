@@ -43,7 +43,7 @@ def _worker(request: Request) -> TaskWorker | None:
     return getattr(request.app.state, "task_worker", None)
 
 
-def _ref(record: TaskRecord) -> TaskRef:
+def task_ref(record: TaskRecord) -> TaskRef:
     """The wire view of a task row — never its owner's identity or scopes."""
     return TaskRef(
         id=record.id,
@@ -67,6 +67,13 @@ async def _guarded(store: TaskStore, task_id: str) -> TaskRecord:
         raise HTTPException(status_code=404, detail=f"no task {task_id!r}")
     guard_tenant(record.tenant_id)
     return record
+
+
+def _settled(request: Request, record: TaskRecord) -> None:
+    """Hand a task this request settled (a pending stop or cancel) to the app's webhook, if any."""
+    webhook = getattr(request.app.state, "task_webhook", None)
+    if webhook is not None and record.status in SETTLED:
+        webhook.notify(record)
 
 
 def _conflict(record: TaskRecord, verb: str) -> HTTPException:
@@ -93,7 +100,7 @@ async def create_task(
     await store.create(record)
     if (worker := _worker(request)) is not None:
         worker.wake()
-    return _ref(record)
+    return task_ref(record)
 
 
 @router.get("", response_model=list[TaskRef])
@@ -102,7 +109,7 @@ async def list_tasks(
     store: TaskStore = Depends(get_tasks),
 ) -> list[TaskRef]:
     """List the tasks owned by the caller's tenant (never another tenant's)."""
-    return [_ref(r) for r in await store.for_tenant(current_tenant_id())]
+    return [task_ref(r) for r in await store.for_tenant(current_tenant_id())]
 
 
 @router.get("/{task_id}:events")
@@ -129,7 +136,7 @@ async def task_events(
         current: TaskRecord | None = record
         last: dict | None = None
         while current is not None:
-            ref = _ref(current)
+            ref = task_ref(current)
             seen = ref.model_dump(exclude={"updated_at"})
             if seen != last:
                 last = seen
@@ -149,7 +156,7 @@ async def get_task(
     store: TaskStore = Depends(get_tasks),
 ) -> TaskRef:
     """Return one task the caller's tenant owns (404 if unknown or owned by another tenant)."""
-    return _ref(await _guarded(store, task_id))
+    return task_ref(await _guarded(store, task_id))
 
 
 @router.post("/{task_id}:stop", response_model=TaskRef)
@@ -172,7 +179,8 @@ async def stop_task(
         raise _conflict(record, "stopped")
     if (worker := _worker(request)) is not None:
         worker.notify_stop(task_id)
-    return _ref(updated)
+    _settled(request, updated)
+    return task_ref(updated)
 
 
 @router.post("/{task_id}:resume", response_model=TaskRef, status_code=status.HTTP_202_ACCEPTED)
@@ -201,7 +209,7 @@ async def resume_task(
         raise _conflict(record, "resumed")
     if (worker := _worker(request)) is not None:
         worker.wake()
-    return _ref(updated)
+    return task_ref(updated)
 
 
 @router.post("/{task_id}:cancel", response_model=TaskRef)
@@ -224,4 +232,5 @@ async def cancel_task(
         raise _conflict(record, "cancelled")
     if updated.status == "stopping" and (worker := _worker(request)) is not None:
         worker.notify_stop(task_id)
-    return _ref(updated)
+    _settled(request, updated)
+    return task_ref(updated)

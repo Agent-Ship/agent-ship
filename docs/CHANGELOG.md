@@ -74,6 +74,11 @@ they were written before the project cut tagged releases.
   Server-Sent `status` events, one per visible change, each carrying its `TaskRef`, and ends once
   the task settles (`stopped`, `paused`, `failed`, `completed`, `cancelled`). It reads the shared
   task store, so it follows a task whichever replica runs it. Webhooks are next (#96).
+- **Be told when a background task settles.** With `AGENTSHIP_TASK_WEBHOOK_URL` set, every task
+  that settles — by its worker or by a `:stop`/`:cancel` request — is POSTed there as
+  `{"event": "task.settled", "task": <TaskRef>}`, signed `X-AgentShip-Signature: sha256=<hex>`
+  (HMAC-SHA256) when `AGENTSHIP_TASK_WEBHOOK_SECRET` is set. A failed delivery is retried with
+  backoff, then dropped and logged; it never delays or fails the task (#96).
 ### Changed
 - **The project had two visual identities and no way to tell which was current.** `branding/`
   carried a logo set that nothing in the tree referenced by the same name the README used, the

@@ -30,6 +30,7 @@ import json
 import logging
 import time
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Literal, Protocol
 
@@ -515,14 +516,20 @@ class TaskWorker:
         poll_interval: float = 1.0,
         max_concurrency: int = 4,
         shutdown_grace: float = 25.0,
+        on_settled: Callable[[TaskRecord], None] | None = None,
     ) -> None:
-        """Bind the store and the agents it may run; nothing starts until :meth:`start`."""
+        """Bind the store and the agents it may run; nothing starts until :meth:`start`.
+
+        ``on_settled`` is called with the row of every task this worker settles (``stopped``,
+        ``paused``, ``failed``, ``completed``, ``cancelled``) — the webhook hook. It must not block.
+        """
         self.store = store
         self.agents = agents
         self.worker_id = worker_id or f"worker-{uuid.uuid4().hex[:12]}"
         self.lease_seconds = lease_seconds
         self.poll_interval = poll_interval
         self.shutdown_grace = shutdown_grace
+        self.on_settled = on_settled
         self._slots = asyncio.Semaphore(max_concurrency)
         self._wake = asyncio.Event()
         self._loop_task: asyncio.Task | None = None
@@ -610,8 +617,10 @@ class TaskWorker:
         beat = asyncio.create_task(self._heartbeat(record, signal))
         try:
             outcome = await self._outcome(record, signal)
-            await self.store.finish(record.id, self.worker_id, **outcome)
+            finished = await self.store.finish(record.id, self.worker_id, **outcome)
             _log.info("task %s agent=%s → %s", record.id, record.agent, outcome["status"])
+            if finished is not None and finished.status in RESUMABLE | TERMINAL and self.on_settled:
+                self.on_settled(finished)
         except asyncio.CancelledError:
             # Shutdown grace ran out. Leave the row as it is: the lease lapses and another
             # worker resumes from the last checkpoint.

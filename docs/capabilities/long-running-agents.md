@@ -93,6 +93,13 @@ Without it, tasks live in memory: fine for development, gone on restart.
 to keep a process from running tasks, for example when separate worker processes share the same
 Postgres table.
 
+## Being told when a task settles
+
+Set `AGENTSHIP_TASK_WEBHOOK_URL` and every task that settles (`stopped`, `paused`, `failed`,
+`completed`, `cancelled`) is POSTed there as `{"event": "task.settled", "task": <TaskRef>}`. With
+`AGENTSHIP_TASK_WEBHOOK_SECRET` set, each delivery carries `X-AgentShip-Signature: sha256=<hex>`,
+the HMAC-SHA256 of the body. The URL is deployment config, never a request field.
+
 ## What we consume vs. what we build
 
 | Concern | Who does it | Why |
@@ -116,7 +123,9 @@ Postgres), and `agentship-langgraph/tests/test_drain_to_stop.py` (the step-bound
   lands after it. There is no force-stop verb yet.
 - **At-least-once per step after a crash.** The step a dead worker was in is re-run. Side-effecting
   tools are covered by the [idempotency ledger](durable-resume.md); plain tools are not.
-- **No webhooks yet.** A client follows a task over `:events` (SSE) or by polling.
+- **Webhooks are best-effort.** A delivery is retried, then dropped and logged; a receiver that
+  must not miss one reconciles with `GET /v1/tasks`. `:events` is polled from the store, so a
+  state shorter than one read (usually `stopping`) can be skipped.
 - **LangGraph only.** The echo engine finishes instantly and ignores the signal; ADK (P27) will
   need its own bridge to `StopSignal`.
 - **No retention.** Finished task rows, like ledger rows, are never pruned.

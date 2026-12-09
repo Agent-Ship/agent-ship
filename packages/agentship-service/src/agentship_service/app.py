@@ -41,6 +41,7 @@ from .routers import (
     tasks_router,
     voice_router,
 )
+from .webhooks import TaskWebhook
 
 
 def create_app(
@@ -56,6 +57,7 @@ def create_app(
     task_store: TaskStore | None = None,
     run_tasks: bool = True,
     task_worker_options: dict[str, Any] | None = None,
+    task_webhook: TaskWebhook | None = None,
 ) -> FastAPI:
     """Build the runtime-service app authenticated by ``auth`` serving ``agents``.
 
@@ -71,7 +73,8 @@ def create_app(
     Postgres store when ``AGENT_SESSION_STORE_URI`` is set). With ``run_tasks`` the app's lifespan
     runs a :class:`~agentship_service.background.TaskWorker` over it, configured by
     ``task_worker_options``; turn it off when separate worker processes drain the store. On
-    shutdown the worker drains its runs at the next step and requeues them.
+    shutdown the worker drains its runs at the next step and requeues them. ``task_webhook`` is
+    told of every task that settles, whether its worker or a request settled it.
     """
     # /docs and /redoc are rebuilt by hand below rather than taken from FastAPI's
     # defaults, for one reason: the default pages hard-code FastAPI's own favicon, so a
@@ -83,7 +86,12 @@ def create_app(
         """Run the background-task worker for as long as the app serves."""
         worker = None
         if run_tasks:
-            worker = TaskWorker(app.state.tasks, app.state.agents, **(task_worker_options or {}))
+            worker = TaskWorker(
+                app.state.tasks,
+                app.state.agents,
+                on_settled=task_webhook.notify if task_webhook is not None else None,
+                **(task_worker_options or {}),
+            )
             await worker.start()
             app.state.task_worker = worker
         try:
@@ -92,6 +100,8 @@ def create_app(
             if worker is not None:
                 await worker.aclose()
                 app.state.task_worker = None
+            if task_webhook is not None:
+                await task_webhook.aclose()
             close = getattr(app.state.tasks, "aclose", None)
             if close is not None:
                 await close()
@@ -100,6 +110,7 @@ def create_app(
     app.state.agents = agents if agents is not None else AgentRegistry()
     app.state.tasks = task_store if task_store is not None else InMemoryTaskStore()
     app.state.task_worker = None
+    app.state.task_webhook = task_webhook
     install_error_handlers(app)
 
     @app.get("/healthz", include_in_schema=False)
