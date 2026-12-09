@@ -65,6 +65,11 @@ they were written before the project cut tagged releases.
   Tasks live in Postgres when `AGENT_SESSION_STORE_URI` is set, in memory otherwise.
   `AGENTSHIP_RUN_TASKS=0` keeps an API process from running tasks itself.
 
+- **Long-running agents are documented.** [Long-running agents](capabilities/long-running-agents.md)
+  covers the task lifecycle, the `/v1/tasks` verbs, what a stop and a crash guarantee, and the
+  limits of this first slice; [ADR-0011](decisions/0011-background-runs-on-postgres-with-drain-to-stop.md)
+  records why tasks live in Postgres beside the checkpoints and stop by draining rather than
+  adopting Temporal, Celery or LangGraph's Agent Server.
 ### Changed
 - **The project had two visual identities and no way to tell which was current.** `branding/`
   carried a logo set that nothing in the tree referenced by the same name the README used, the

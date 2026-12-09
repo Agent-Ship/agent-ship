@@ -9,7 +9,8 @@ per-tenant isolation on every stored row.
 - **Serve any agent over REST / SSE / WS.** `create_app()` mounts a `/v1`
   surface: `POST /v1/agents/{name}:invoke` (structured JSON), `POST
   /v1/agents/{name}:stream` (SSE), `WS /v1/agents/{name}/live`, `GET /v1/agents`
-  discovery, and a `/v1/tasks` skeleton. Streaming is `sse-starlette`'s
+  discovery, and `/v1/tasks` background runs (start, stop, resume — see
+  [long-running-agents.md](long-running-agents.md)). Streaming is `sse-starlette`'s
   `EventSourceResponse` — we do **not** hand-roll the SSE wire, keepalive, or
   disconnect handling.
 - **Pluggable auth behind one seam.** An `AuthProvider` ABC turns a request into
