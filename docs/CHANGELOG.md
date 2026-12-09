@@ -23,6 +23,13 @@ they were written before the project cut tagged releases.
 
 ## [Unreleased]
 
+### Added
+- **Agent traces could be exported but never read back (`agentship.learning.read_otlp_json`).**
+  The first piece of continual learning (ADR 0007): `read_otlp_json` reads OTLP/JSON, the
+  format an OTel Collector `file` exporter writes (one document or JSON lines, hex or base64
+  ids), and rebuilds AgentShip's own `TraceView` trees, so downstream code works the same
+  whichever backend the agent also exports to.
+
 ### Changed
 - **The project had two visual identities and no way to tell which was current.** `branding/`
   carried a logo set that nothing in the tree referenced by the same name the README used, the
