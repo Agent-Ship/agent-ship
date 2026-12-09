@@ -32,6 +32,12 @@ they were written before the project cut tagged releases.
   that cannot stop between steps ignores the signal. Neither `RunnableAgent.run` nor `Engine`
   changes shape. First layer of long-running agents (#34).
 
+- **A LangGraph turn stops at a step boundary when asked.** The engine bridges
+  `agentship.stop.current_stop` to LangGraph's `RunControl.request_drain()`: the superstep in
+  flight finishes and is checkpointed, then the graph's `GraphDrained` is raised as
+  `RunStopped`, and `agent.resume(session_id=...)` runs only the steps that are left. A turn with
+  no signal set runs exactly as before. `agentship-langgraph` now needs `langgraph>=1.2` (for
+  `RunControl`).
 ### Changed
 - **The project had two visual identities and no way to tell which was current.** `branding/`
   carried a logo set that nothing in the tree referenced by the same name the README used, the
