@@ -16,7 +16,7 @@ import subprocess
 import pytest
 from agentship.engines.base import EngineCapabilities
 from agentship.errors import CapabilityError, SpecError
-from agentship.sandbox import SANDBOXES, build_sandbox, isolation_rank
+from agentship.sandbox import SANDBOXES, build_sandbox, isolation_rank, sandbox_tools
 from agentship.sandbox.docker import DockerSandbox, SandboxUnavailable
 from agentship.spec import AgentSpec, MemberSpec, SandboxSpec
 from pydantic import ValidationError
@@ -173,6 +173,17 @@ def test_output_is_capped() -> None:
     spec = SandboxSpec(backend="subprocess", isolation="process", max_output_bytes=10)
     result = _run(build_sandbox(spec).run_python("print('x' * 1000)"))
     assert result.truncated and len(result.stdout) == 10
+
+
+def test_tools_bind_to_the_sandbox() -> None:
+    spec = SandboxSpec(backend="subprocess", isolation="process", tools=["run_python", "run_shell"])
+    tools = {tool.name: tool for tool in sandbox_tools(build_sandbox(spec))}
+    assert set(tools) == {"run_python", "run_shell"}
+    assert "no network access" in tools["run_python"].description
+    assert not tools["run_python"].side_effecting
+    assert "exit code 0" in _run(tools["run_shell"].run(command="echo hi"))
+    networked = SandboxSpec(backend="subprocess", isolation="process", network="bridge")
+    assert sandbox_tools(build_sandbox(networked))[0].side_effecting
 
 
 # --- real containers ------------------------------------------------------------------------

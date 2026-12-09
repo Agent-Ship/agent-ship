@@ -44,7 +44,7 @@ from pydantic import BaseModel
 from agentship.engines.base import ENGINES, EngineCapabilities
 from agentship.errors import CapabilityError
 from agentship.runtime import RunnableAgent, build_agent
-from agentship.spec import AgentSpec, MemberSpec
+from agentship.spec import AgentSpec, MemberSpec, SandboxSpec
 
 
 @dataclass(frozen=True)
@@ -128,6 +128,28 @@ async def _prove_multi_agent(agent: RunnableAgent | None) -> None:
         f"no coordinated `members` — either implement multi-agent coordination or drop "
         f"the declaration"
     )
+
+
+async def _prove_sandbox(agent: RunnableAgent | None) -> None:
+    """Positive cell for ``sandbox``: the block binds ``run_python``, and code really runs.
+
+    The request spec uses the ``subprocess`` backend so the cell stays offline and needs no
+    Docker; the isolation guarantees of the ``docker``/gVisor backend are proven in the core
+    sandbox suite. Here: the engine bound the sandbox's tool (not silently dropped) and the
+    sandbox it built executes code out of process and returns its output.
+    """
+    from ..sandbox import build_sandbox
+
+    assert agent is not None and agent.spec.sandbox is not None
+    bound = getattr(agent.compiled, "bound_tools", None) or []
+    assert "run_python" in bound, (
+        f"engine {agent.spec.engine!r} declares sandbox but did not bind run_python — bind the "
+        f"sandbox tools or set sandbox back to False"
+    )
+    result = await build_sandbox(agent.spec.sandbox, agent=agent.spec.name).run_python(
+        "print(6 * 7)"
+    )
+    assert result.exit_code == 0 and result.stdout.strip() == "42", result.render()
 
 
 async def _prove_tool_calling(agent: RunnableAgent | None) -> None:
@@ -260,6 +282,17 @@ CAPABILITIES: tuple[Capability, ...] = (
         prove=_prove_tool_calling,
     ),
     Capability(
+        name="sandbox",
+        declared=lambda caps: caps.sandbox,
+        request_spec=lambda engine: AgentSpec(
+            name="cell",
+            engine=engine,
+            model="x",
+            sandbox=SandboxSpec(backend="subprocess", isolation="process"),
+        ),
+        prove=_prove_sandbox,
+    ),
+    Capability(
         name="hitl",
         declared=lambda caps: caps.hitl != "none",
         # No scalar AgentSpec field gates hitl through the capability check — the
@@ -283,7 +316,6 @@ DEFERRED_CAPABILITIES: dict[str, str] = {
     "multimodal_in": "P25",
     "live_bidi": "P10",
     "providers": "gated at build (model prefix), not by a matrix cell",
-    "sandbox": "ADR 0009 — no engine binds sandbox tools yet",
 }
 
 

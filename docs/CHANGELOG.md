@@ -41,6 +41,13 @@ they were written before the project cut tagged releases.
   otherwise container), so the gate rejects `runtime: runc` for a gVisor request. It drives the
   Docker CLI (no new dependency; `binary:` takes Podman) and reports a missing CLI, unreachable
   daemon or unregistered runtime as `SandboxUnavailable` instead of crashing.
+- **Agents can now run the code they write in their sandbox.** A `sandbox:` block binds
+  `run_python` (and optionally `run_shell`) as ordinary `Tool`s built by
+  `agentship.sandbox.sandbox_tools`, so LangGraph converts, traces and confirms them like any
+  other tool; with `network: bridge` they are marked side-effecting and so honour `confirm_writes`.
+  LangGraph declares `EngineCapabilities.sandbox` and builds one sandbox per agent at build time —
+  in a team, each member gets its own. The `sandbox` conformance cell proves the tool is bound and
+  really executes code.
 
 ### Changed
 - **The project had two visual identities and no way to tell which was current.** `branding/`
