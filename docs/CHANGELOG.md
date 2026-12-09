@@ -23,6 +23,13 @@ they were written before the project cut tagged releases.
 
 ## [Unreleased]
 
+### Added
+- **Offline evaluation dataset and runner (`agentship.eval`).** Adds immutable, content-addressed
+  datasets (`.jsonl` and `.yaml`), an offline runner (`run_eval`) backed by `build_agent` +
+  `RecordingObserver` (working on `echo` and fake providers with zero new kernel dependencies),
+  the pluggable `Scorer` protocol (`contains` built in), and structured reports with pass-rate
+  threshold checks.
+
 ### Changed
 - **Observability spans now follow OpenTelemetry GenAI semantic conventions.** Root agent spans are
   named `invoke_agent <name>` (carrying `gen_ai.operation.name=invoke_agent`, `gen_ai.agent.name`,
