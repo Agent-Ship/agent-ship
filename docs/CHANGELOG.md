@@ -24,6 +24,10 @@ they were written before the project cut tagged releases.
 ## [Unreleased]
 
 ### Added
+- **LangGraph long-term memory wiring** (#114). When `memory:` is enabled on an `AgentSpec`,
+  `LangGraphEngine` now recalls relevant facts for `ctx.memory_scope` before each turn (`run` and
+  `stream`) and extracts/persists durable user facts after completed turns, failing open on store
+  or extraction errors.
 - **Postgres + pgvector memory store and `0003_agent_memories` migration** (#114). Added
   `PostgresMemoryStore` and `open_memory_store` behind the `Memory` port, using pgvector cosine
   similarity when an `Embedder` is configured and Postgres full-text ranking otherwise, with
