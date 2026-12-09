@@ -24,6 +24,11 @@ they were written before the project cut tagged releases.
 ## [Unreleased]
 
 ### Added
+- **`agentship learn` drives the continual-learning loop from the command line.**
+  `dataset | propose | evaluate | approve | promote | rollback | history`; `evaluate` exits
+  non-zero when the gate fails so a CI job can stop there.
+
+### Added
 - **Promotion needs a passing gate run *and* a named human approval (`EvolutionStore`).**
   Revisions and an append-only ledger live in plain files. `approve` is refused without a
   passing gate run against the currently active revision; `promote` is refused without an
