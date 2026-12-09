@@ -24,6 +24,9 @@ they were written before the project cut tagged releases.
 ## [Unreleased]
 
 ### Added
+- **Documentation for OTel GenAI traces, evals, and experiments (`docs/capabilities/`).** Added
+  `docs/capabilities/evals-and-experiments.md`, wired it into `mkdocs.yml`, and updated
+  `docs/capabilities/observability.md` for `invoke_agent` / `chat` / `execute_tool` spans.
 - **Baseline-vs-variant experiments (`agentship.eval.experiment` & `agentship eval --variants`).**
   Compare prompt, model, `ModelParams`, and multi-agent `members` overrides against a baseline spec
   on the same dataset (offline on `echo` or any engine), reporting pass-rate/cost/latency deltas
