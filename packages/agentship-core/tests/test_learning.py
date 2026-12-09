@@ -8,11 +8,15 @@ from agentship.learning import (
     Dataset,
     Example,
     Feedback,
+    GatePolicy,
     apply_overlay,
+    compare,
+    evaluate,
     examples_from_traces,
     read_otlp_json,
     revision_id,
 )
+from agentship.learning.evaluate import RunOutcome
 from agentship.observability import SpanKind, semconv
 from agentship.spec import AgentSpec
 
@@ -139,3 +143,63 @@ def test_overlay_changes_only_tunable_fields():
     assert revision_id(base) == revision_id(AgentSpec(**base.model_dump()))
     with pytest.raises(SpecError, match="engine"):
         apply_overlay(base, {"engine": "langgraph"})
+
+
+def _dataset():
+    return Dataset(
+        name="d",
+        examples=(
+            Example(id="1", input="hi", expected="echo: hi"),
+            Example(id="2", input="bye", expected="echo: bye"),
+            Example(id="3", input="unscored"),
+        ),
+    )
+
+
+async def test_evaluate_runs_the_real_runtime():
+    report = await evaluate(AgentSpec(name="a", engine="echo"), _dataset(), revision="r")
+    assert report.pass_rate == 1.0
+    assert len(report.scored) == 2 and len(report.results) == 3
+
+
+def _fake(answers):
+    async def runner(spec, text):
+        answer = answers[spec.prompt].get(text)
+        if isinstance(answer, Exception):
+            raise answer
+        return RunOutcome(output=answer or "", cost_usd=0.01 if spec.prompt == "old" else 0.03)
+
+    return runner
+
+
+async def test_gate_blocks_regressions_and_cost_and_passes_improvements():
+    runner = _fake(
+        {
+            "old": {"hi": "echo: hi", "bye": "nope"},
+            "fixes": {"hi": "echo: hi", "bye": "echo: bye"},
+            "breaks": {"hi": RuntimeError("down"), "bye": "echo: bye"},
+        }
+    )
+    ds = _dataset()
+    base = await evaluate(AgentSpec(name="a", prompt="old"), ds, revision="b", runner=runner)
+    fixes = await evaluate(AgentSpec(name="a", prompt="fixes"), ds, revision="f", runner=runner)
+    breaks = await evaluate(AgentSpec(name="a", prompt="breaks"), ds, revision="x", runner=runner)
+
+    ok = compare(base, fixes, GatePolicy())
+    assert ok.passed and ok.improvements == ("2",) and ok.candidate_pass_rate == 1.0
+
+    bad = compare(base, breaks, GatePolicy())
+    assert not bad.passed and bad.regressions == ("1",)
+    assert breaks.by_id()["1"].error == "RuntimeError: down"
+
+    pricey = compare(base, fixes, GatePolicy(max_cost_ratio=2.0))
+    assert not pricey.passed and "cost" in pricey.reasons[0]
+
+    with pytest.raises(ValueError, match="different datasets"):
+        other = await evaluate(
+            AgentSpec(name="a", prompt="old"),
+            Dataset(name="o", examples=ds.examples[:1]),
+            revision="b",
+            runner=runner,
+        )
+        compare(other, fixes, GatePolicy())

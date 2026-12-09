@@ -24,6 +24,13 @@ they were written before the project cut tagged releases.
 ## [Unreleased]
 
 ### Added
+- **A candidate is measured against the baseline before anyone is asked to promote it.**
+  `evaluate` replays a dataset through the real runtime (cost read from the same span
+  attributes production carries; a crash counts as a failure), and `compare` applies a
+  `GatePolicy` to the paired results: by default no regressions and no drop in pass rate, with
+  an optional cost ratio.
+
+### Added
 - **Recorded turns become a versioned dataset; candidates are bounded spec overlays.**
   `examples_from_traces` keeps turns recorded with `capture_content: true`, joins feedback by
   trace id (`rating: up` keeps the recorded answer as a regression check, `expected` is a

@@ -16,15 +16,24 @@ from __future__ import annotations
 
 from .candidates import TUNABLE_FIELDS, apply_overlay, revision_id
 from .dataset import Dataset, Example, Feedback, examples_from_traces, load_feedback
+from .evaluate import EvalReport, ExampleResult, contains_expected, evaluate
+from .gate import GateDecision, GatePolicy, compare
 from .traces import RecordedTrace, read_otlp_json
 
 __all__ = [
     "TUNABLE_FIELDS",
     "Dataset",
+    "EvalReport",
     "Example",
+    "ExampleResult",
     "Feedback",
+    "GateDecision",
+    "GatePolicy",
     "RecordedTrace",
     "apply_overlay",
+    "compare",
+    "contains_expected",
+    "evaluate",
     "examples_from_traces",
     "load_feedback",
     "read_otlp_json",
