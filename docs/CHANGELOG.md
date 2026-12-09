@@ -24,6 +24,12 @@ they were written before the project cut tagged releases.
 ## [Unreleased]
 
 ### Added
+- **Generic `otlp` exporter, in-cluster OpenTelemetry Collector, and Prometheus `ServiceMonitor`.**
+  `agentship-observability` now registers an `"otlp"` exporter reading standard
+  `OTEL_EXPORTER_OTLP_ENDPOINT` / `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` / `OTEL_EXPORTER_OTLP_HEADERS`
+  env vars. The Helm chart adds an opt-in in-cluster OTel Collector (`otelCollector.enabled=true`)
+  that wires `AGENTSHIP_OTEL_EXPORTERS=otlp` automatically, plus an opt-in Prometheus Operator
+  `ServiceMonitor` (`metrics.serviceMonitor.enabled=true`).
 - **CloudNativePG `Cluster` and migrations Job in the Helm chart.** Setting `cnpg.enabled=true`
   provisions a CNCF CloudNativePG Postgres cluster and wires its generated `<release>-pg-app`
   secret into `AGENT_SESSION_STORE_URI`. A Helm hook Job (`migrations.enabled=true`) runs

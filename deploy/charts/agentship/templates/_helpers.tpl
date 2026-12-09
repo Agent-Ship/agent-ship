@@ -90,6 +90,12 @@ uri
       name: {{ $dbSecret }}
       key: {{ include "agentship.databaseSecretKey" . }}
 {{- end }}
+{{- if or .Values.otelCollector.enabled .Values.otelCollector.endpoint }}
+- name: AGENTSHIP_OTEL_EXPORTERS
+  value: "otlp"
+- name: OTEL_EXPORTER_OTLP_ENDPOINT
+  value: {{ .Values.otelCollector.endpoint | default (printf "http://%s-otel-collector:4318" (include "agentship.fullname" .)) | quote }}
+{{- end }}
 {{- with .Values.env }}
 {{ toYaml . }}
 {{- end }}

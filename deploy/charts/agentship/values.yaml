@@ -69,6 +69,24 @@ migrations:
   hook: "post-install,pre-upgrade"
   backoffLimit: 10
 
+# In-cluster OpenTelemetry Collector (CNCF). When enabled, API and worker pods automatically
+# ship OTLP/HTTP traces to http://<fullname>-otel-collector:4318 via AGENTSHIP_OTEL_EXPORTERS=otlp.
+otelCollector:
+  enabled: false
+  image: otel/opentelemetry-collector-contrib:0.114.0
+  # Optional external OTLP endpoint (used instead of deploying the in-cluster collector).
+  endpoint: ""
+  # Optional upstream OTLP/HTTP endpoint for the in-cluster collector to forward traces to.
+  upstreamEndpoint: ""
+  resources: {}
+
+# Prometheus Operator ServiceMonitor for scraping /metrics.
+metrics:
+  serviceMonitor:
+    enabled: false
+    interval: 15s
+    additionalLabels: {}
+
 env: []
 envFrom: []
 
