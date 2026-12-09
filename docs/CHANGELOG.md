@@ -24,6 +24,11 @@ they were written before the project cut tagged releases.
 ## [Unreleased]
 
 ### Added
+- **Kubernetes deployment capability page and `kind` CI smoke test.** Added
+  `docs/capabilities/kubernetes-deployment.md` and `.github/workflows/helm-smoke.yml`, which lints
+  and renders every chart profile and installs `deploy/charts/agentship` into a live `kind` cluster
+  to verify `/healthz`, `/readyz`, A2A discovery, `/v1` invoke, and OTLP trace delivery to the
+  in-cluster OpenTelemetry Collector.
 - **Public `GET /readyz` probe and kagent BYO agent contract.** `agentship-service` now serves
   an unauthenticated `GET /readyz` readiness probe verifying the loaded agent registry and
   `AGENTSHIP_DATA_DIR` writability (returning `503` when unwritable). The Helm chart points
