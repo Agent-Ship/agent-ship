@@ -195,7 +195,7 @@ async def _section_observability() -> Section:
         # The root span is named "agent <name>" so a backend's trace list identifies the agent;
         # the check is the prefix, since the suffix is the agent's own name.
         checks.append(
-            ("root span is named 'agent <name>'", root.name.startswith(semconv.SPAN_AGENT))
+            ("root span is named 'invoke_agent <name>'", root.name.startswith(semconv.SPAN_AGENT))
         )
         checks.append(("root span kind is AGENT", root.kind is SpanKind.AGENT))
         # The trace view read-port surfaces the recorded tree the eval/audit phases read.
