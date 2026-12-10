@@ -142,30 +142,46 @@ def propose(
     default=None,
     help="YAML GatePolicy (min_scored, max_regressions, min_pass_rate_delta, max_cost_ratio).",
 )
+@click.option(
+    "--scorer",
+    "scorer_names",
+    multiple=True,
+    default=("contains",),
+    show_default=True,
+    help="An agentship.scorers name; repeat to require several.",
+)
 @click.option("--by", default="cli", show_default=True)
 @_STORE
 def evaluate_cmd(
-    agent: str, revision: str, dataset_file: str, policy: str | None, by: str, store: str
+    agent: str,
+    revision: str,
+    dataset_file: str,
+    policy: str | None,
+    scorer_names: tuple[str, ...],
+    by: str,
+    store: str,
 ) -> None:
     """Replay the dataset against the active revision and REVISION, then apply the gate.
 
     Exits non-zero when the gate fails, so a pipeline can stop there.
     """
-    from agentship_learning import Dataset, GatePolicy, compare, evaluate
+    from agentship_eval import resolve_scorer, run_eval
+    from agentship_learning import Dataset, GatePolicy, compare
 
     evo = _evolution(store)
     try:
         baseline = evo.active(agent)
         if baseline is None:
             raise AgentShipError(f"agent {agent!r} has no active revision; run `propose` first")
-        ds = Dataset.load(dataset_file)
+        ds = Dataset.load(dataset_file).to_eval_dataset()
+        scorers = [resolve_scorer(name) for name in scorer_names]
         gate = (
             GatePolicy(**(yaml.safe_load(Path(policy).read_text()) or {}))
             if policy
             else GatePolicy()
         )
-        base_report = asyncio.run(evaluate(evo.spec(agent, baseline), ds, revision=baseline))
-        cand_report = asyncio.run(evaluate(evo.spec(agent, revision), ds, revision=revision))
+        base_report = asyncio.run(run_eval(evo.spec(agent, baseline), ds, scorers=scorers))
+        cand_report = asyncio.run(run_eval(evo.spec(agent, revision), ds, scorers=scorers))
         decision = compare(base_report, cand_report, gate)
         evo.record_evaluation(agent, revision, baseline=baseline, decision=decision, by=by)
     except AgentShipError as exc:

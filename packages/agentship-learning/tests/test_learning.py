@@ -7,6 +7,7 @@ import yaml
 from agentship.errors import AgentShipError, SpecError
 from agentship.observability import SpanKind, semconv
 from agentship.spec import AgentSpec
+from agentship_eval import RunOutcome, run_eval
 from agentship_learning import (
     Dataset,
     Evolution,
@@ -14,10 +15,8 @@ from agentship_learning import (
     Feedback,
     FileStore,
     GatePolicy,
-    RunOutcome,
     apply_overlay,
     compare,
-    evaluate,
     examples_from_traces,
     open_store,
     read_otlp_json,
@@ -43,7 +42,7 @@ def _turn(trace_id, root_id, text, output, *, status=0, agent="helper", cost=0.0
         {
             "traceId": trace_id,
             "spanId": root_id,
-            "name": f"agent {agent}",
+            "name": semconv.agent_span(agent),
             "startTimeUnixNano": "1",
             "status": {"code": status},
             "attributes": [
@@ -69,7 +68,7 @@ def _turn(trace_id, root_id, text, output, *, status=0, agent="helper", cost=0.0
             "traceId": trace_id,
             "spanId": root_id[:-1] + "e",
             "parentSpanId": root_id,
-            "name": "tool.search",
+            "name": semconv.tool_span("search"),
             "startTimeUnixNano": "3",
         },
     ]
@@ -78,6 +77,14 @@ def _turn(trace_id, root_id, text, output, *, status=0, agent="helper", cost=0.0
 def _export(*turns):
     spans = [s for t in turns for s in t]
     return {"resourceSpans": [{"scopeSpans": [{"spans": spans}]}]}
+
+
+def test_otlp_reader_accepts_legacy_span_names():
+    turn = _turn(TRACE_A, "a" * 16, "hi", "echo: hi")
+    turn[0]["name"], turn[2]["name"] = "agent helper", "tool.search"
+    (trace,) = read_otlp_json(_export(turn))
+    assert trace.view.root.kind is SpanKind.AGENT
+    assert [c.kind for c in trace.view.root.children] == [SpanKind.LLM, SpanKind.TOOL]
 
 
 def test_otlp_reader_rebuilds_the_span_tree():
@@ -161,9 +168,9 @@ def _dataset():
 
 
 async def test_evaluate_runs_the_real_runtime():
-    report = await evaluate(AgentSpec(name="a", engine="echo"), _dataset(), revision="r")
+    report = await run_eval(AgentSpec(name="a", engine="echo"), _dataset().to_eval_dataset())
     assert report.pass_rate == 1.0
-    assert len(report.scored) == 2 and len(report.results) == 3
+    assert report.scored_count == 2 and len(report.results) == 3
 
 
 def _fake(answers):
@@ -184,26 +191,25 @@ async def test_gate_blocks_regressions_and_cost_and_passes_improvements():
             "breaks": {"hi": RuntimeError("down"), "bye": "echo: bye"},
         }
     )
-    ds = _dataset()
-    base = await evaluate(AgentSpec(name="a", prompt="old"), ds, revision="b", runner=runner)
-    fixes = await evaluate(AgentSpec(name="a", prompt="fixes"), ds, revision="f", runner=runner)
-    breaks = await evaluate(AgentSpec(name="a", prompt="breaks"), ds, revision="x", runner=runner)
+    ds = _dataset().to_eval_dataset()
+    base = await run_eval(AgentSpec(name="a", prompt="old"), ds, runner=runner)
+    fixes = await run_eval(AgentSpec(name="a", prompt="fixes"), ds, runner=runner)
+    breaks = await run_eval(AgentSpec(name="a", prompt="breaks"), ds, runner=runner)
 
     ok = compare(base, fixes, GatePolicy())
     assert ok.passed and ok.improvements == ("2",) and ok.candidate_pass_rate == 1.0
 
     bad = compare(base, breaks, GatePolicy())
     assert not bad.passed and bad.regressions == ("1",)
-    assert breaks.by_id()["1"].error == "RuntimeError: down"
+    assert breaks.by_id()["1"].error == "down"
 
     pricey = compare(base, fixes, GatePolicy(max_cost_ratio=2.0))
     assert not pricey.passed and "cost" in pricey.reasons[0]
 
     with pytest.raises(ValueError, match="different datasets"):
-        other = await evaluate(
+        other = await run_eval(
             AgentSpec(name="a", prompt="old"),
-            Dataset(name="o", examples=ds.examples[:1]),
-            revision="b",
+            Dataset(name="o", examples=_dataset().examples[:1]).to_eval_dataset(),
             runner=runner,
         )
         compare(other, fixes, GatePolicy())
@@ -221,9 +227,9 @@ async def test_store_requires_gate_then_human_approval_then_promotes(tmp_path):
     with pytest.raises(AgentShipError, match="not been evaluated"):
         store.approve("helper", cand, by="harshul")
 
-    ds = _dataset()
-    b = await evaluate(store.spec("helper", base), ds, revision=base)
-    c = await evaluate(store.spec("helper", cand), ds, revision=cand)
+    ds = _dataset().to_eval_dataset()
+    b = await run_eval(store.spec("helper", base), ds)
+    c = await run_eval(store.spec("helper", cand), ds)
 
     failing = compare(b, c, GatePolicy(min_pass_rate_delta=0.5))
     store.record_evaluation("helper", cand, baseline=base, decision=failing, by="ci")
@@ -266,10 +272,10 @@ async def test_a_promotion_invalidates_older_gate_runs(tmp_path):
     base = store.bootstrap(base_spec, by="ci")
     one = store.propose(apply_overlay(base_spec, {"prompt": "1"}), parent=base, by="ci")
     two = store.propose(apply_overlay(base_spec, {"prompt": "2"}), parent=base, by="ci")
-    ds = _dataset()
-    b = await evaluate(store.spec("helper", base), ds, revision=base)
+    ds = _dataset().to_eval_dataset()
+    b = await run_eval(store.spec("helper", base), ds)
     for rev in (one, two):
-        report = await evaluate(store.spec("helper", rev), ds, revision=rev)
+        report = await run_eval(store.spec("helper", rev), ds)
         store.record_evaluation(
             "helper", rev, baseline=base, decision=compare(b, report, GatePolicy()), by="ci"
         )

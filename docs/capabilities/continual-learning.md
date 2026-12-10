@@ -23,8 +23,9 @@ Without it, `agentship learn` says which package to install.
   examples.
 - **Bounded candidates.** A candidate may change `prompt`, `model`, `params` or `skills` and
   nothing else, so a learning loop cannot change an agent's engine, tools or exposure.
-- **A paired gate.** The dataset is replayed through the real runtime for the active revision and
-  the candidate. `GatePolicy` defaults: at least one scored example, no regressions, no drop in
+- **A paired gate.** The dataset is replayed with `agentship_eval.run_eval` (see
+  [Evals and experiments](evals-and-experiments.md)) for the active revision and the candidate,
+  scored by any `agentship.scorers` scorer (`--scorer`, default `contains`). `GatePolicy` defaults: at least one scored example, no regressions, no drop in
   pass rate; a cost ratio can be added.
 - **Human approval, then promotion.** `approve` needs a passing gate run against the revision
   that is active now; `promote` needs an approval after that run. Promoting another revision
@@ -70,8 +71,8 @@ promotion rules).
 
 ## Limits
 
-- Scoring is "the expected answer appears in the output". Datasets need corrections or thumbs-up
-  turns before anything is scored.
+- Examples carry only an `expected` answer, so scorers that need `pattern` or `expected_json`
+  abstain. Datasets need corrections or thumbs-up turns before anything is scored.
 - Replay calls live models and tools. Recorded-tool replay comes through Kitaru (follow-up).
 - Candidates are proposed by a person or an external optimiser; AgentShip does not generate them
   yet. Fine-tuning is not included.

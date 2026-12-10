@@ -61,11 +61,11 @@ def _any_value(value: Mapping[str, Any]) -> Any:
 
 def _kind_for(name: str) -> SpanKind:
     """Recover the semantic kind from the frozen span name (OTel's kind is too coarse)."""
-    if name == semconv.SPAN_AGENT or name.startswith(semconv.SPAN_AGENT + " "):
+    if semconv.is_agent_span(name):
         return SpanKind.AGENT
     if semconv.is_model_span(name):
         return SpanKind.LLM
-    if name.startswith(semconv.TOOL_PREFIX):
+    if semconv.is_tool_span(name):
         return SpanKind.TOOL
     return SpanKind.INTERNAL
 

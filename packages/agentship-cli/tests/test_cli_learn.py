@@ -59,7 +59,10 @@ def test_learn_loop_end_to_end(tmp_path):
     assert refused.exit_code == 1 and "failed its gate" in refused.output
 
     decision = json.loads(
-        ok("evaluate", "hello", revision, "--dataset", ds, *store).split("\n}")[0] + "}"
+        ok("evaluate", "hello", revision, "--dataset", ds, "--scorer", "exact", *store).split(
+            "\n}"
+        )[0]
+        + "}"
     )
     assert decision["passed"] and decision["candidate_pass_rate"] == 1.0
 

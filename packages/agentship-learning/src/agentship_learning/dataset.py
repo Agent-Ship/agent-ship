@@ -10,6 +10,7 @@ from typing import Literal
 
 from agentship.errors import AgentShipError
 from agentship.observability import semconv
+from agentship_eval import EvalCase, EvalDataset
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from .traces import RecordedTrace
@@ -123,6 +124,11 @@ class Dataset(BaseModel):
     def scored(self) -> tuple[Example, ...]:
         """The examples a gate can score: those with an expected answer."""
         return tuple(e for e in self.examples if e.expected is not None)
+
+    def to_eval_dataset(self) -> EvalDataset:
+        """The same examples as ``agentship_eval`` cases, for :func:`agentship_eval.run_eval`."""
+        cases = [EvalCase(id=e.id, input=e.input, expected=e.expected) for e in self.examples]
+        return EvalDataset.from_cases(cases, name=self.name)
 
     def save(self, path: str | Path) -> None:
         """Write as JSON lines: a header line with the name, then one example per line."""

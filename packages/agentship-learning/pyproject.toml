@@ -11,6 +11,7 @@ requires-python = ">=3.13"
 license = "Apache-2.0"
 dependencies = [
     "agentship-core==0.0.4",
+    "agentship-eval==0.0.4",
     "pydantic>=2",
     "pyyaml>=6",
 ]

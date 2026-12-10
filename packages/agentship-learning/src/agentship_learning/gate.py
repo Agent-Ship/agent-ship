@@ -4,9 +4,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from agentship_eval import EvalReport
 from pydantic import BaseModel, ConfigDict, Field
-
-from .evaluate import EvalReport
 
 
 class GatePolicy(BaseModel):
