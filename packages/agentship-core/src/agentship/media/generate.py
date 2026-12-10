@@ -1,9 +1,6 @@
-"""``generate_images`` — one traced call from prompt to stored references.
+"""``generate_images``: one traced call from a prompt to stored image references.
 
-This is what the ``generate_image`` tool runs, and what application code calls directly when it
-wraps generation in its own tool (a library lookup first, generation as the fallback). It opens an
-``image.generate`` span carrying the model, size, count, cost and latency. The prompt goes on the
-span only when the turn's observer has ``capture_content`` on; image bytes never do.
+The ``image.generate`` span carries the prompt only under ``capture_content``, never the bytes.
 """
 
 from __future__ import annotations
@@ -32,8 +29,7 @@ async def generate_images(
 ) -> list[StoredImage]:
     """Generate ``n`` images with ``model`` and store each through ``sink``.
 
-    ``sink`` defaults to :func:`~agentship.media.sinks.get_default_image_sink`. Returns one
-    :class:`StoredImage` per image, in the order the provider returned them.
+    ``sink`` defaults to the process sink; returns one :class:`StoredImage` per image, in order.
     """
     image_model = resolve_image_model(model)
     target = sink if sink is not None else get_default_image_sink()

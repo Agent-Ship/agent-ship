@@ -1,9 +1,6 @@
-"""The default :class:`~agentship.media.image.ImageModel`: LiteLLM's ``aimage_generation``.
+"""The default :class:`~agentship.media.image.ImageModel`, via LiteLLM's ``aimage_generation``.
 
-LiteLLM routes one ``provider/model`` string to OpenAI, Azure, Vertex/Gemini, Bedrock and others,
-the same way it serves an agent's chat ``model:``. We wrap it rather than call each provider's SDK
-(ADR 0008). ``litellm`` is imported on first use and ships in the ``agentship-core[images]`` extra,
-so the kernel stays vendor-free.
+``litellm`` is imported on first use from the ``agentship-core[images]`` extra.
 """
 
 from __future__ import annotations
@@ -44,9 +41,7 @@ class LiteLLMImageModel(ImageModel):
     ) -> list[GeneratedImage]:
         """Call ``litellm.aimage_generation`` and decode each returned image to bytes.
 
-        A negative prompt is folded into the prompt text, because most providers (OpenAI
-        included) have no separate field for it. ``style`` is sent when set and ``drop_params``
-        lets LiteLLM drop it where unsupported; ``seed`` is not sent to OpenAI or Azure.
+        A negative prompt is appended as ``Avoid: ...``; ``seed`` is not sent to OpenAI or Azure.
         """
         try:
             import litellm

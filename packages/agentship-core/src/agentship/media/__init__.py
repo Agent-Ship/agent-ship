@@ -1,10 +1,6 @@
-"""Media generation: image models behind one port, sinks for the bytes, and a traced helper.
+"""Image generation: the ``ImageModel`` port, sinks that store the bytes, and ``generate_images``.
 
-Public surface: :class:`ImageModel` (the provider port) with :data:`IMAGE_MODELS` and
-:func:`resolve_image_model`; the :class:`GeneratedImage` / :class:`StoredImage` value types; the
-:class:`ImageSink` protocol with :class:`FileImageSink` and :class:`HttpUploadSink`; and
-:func:`generate_images`, which the ``generate_image`` tool runs. Nothing here imports a vendor;
-the LiteLLM provider is loaded only when a model string needs it.
+No vendor is imported here; LiteLLM loads only when a model string needs it.
 """
 
 from __future__ import annotations

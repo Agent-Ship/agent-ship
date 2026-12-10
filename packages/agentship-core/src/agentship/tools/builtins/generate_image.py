@@ -1,12 +1,6 @@
-"""The ``generate_image`` built-in tool — prompt in, a small JSON reference out.
+"""The ``generate_image`` built-in tool: a prompt in, a JSON reference to the stored image out.
 
-The image bytes go to an :class:`~agentship.media.ImageSink`, never into the model's context or
-the transcript. The tool returns ``{model, prompt, images: [{asset_id, uri, mime, width, height,
-revised_prompt}]}``, or ``{"error": ...}`` when generation or storage fails.
-
-The registered ``generate_image`` uses ``AGENTSHIP_IMAGE_MODEL`` (default ``openai/gpt-image-1``)
-and the process default sink, both read at call time. :func:`make_generate_image_tool` builds a
-variant with its own model, sink, name, or limits, which a spec lists as ``module:attr``.
+The bytes go to an :class:`~agentship.media.ImageSink`, never into the model's context.
 """
 
 from __future__ import annotations
@@ -37,9 +31,7 @@ def make_generate_image_tool(
 ) -> Tool:
     """Build an image-generation :class:`Tool`.
 
-    ``model`` is a ``provider/model`` string or an :class:`ImageModel`; ``None`` reads
-    ``AGENTSHIP_IMAGE_MODEL`` on each call. ``sink`` ``None`` uses the process default sink.
-    ``default_size`` applies when the model omits ``size``; ``max_images`` caps ``n``.
+    ``model=None`` reads ``AGENTSHIP_IMAGE_MODEL`` per call; ``sink=None`` uses the default sink.
     """
 
     class GenerateImageArgs(BaseModel):

@@ -1,7 +1,6 @@
-"""``generate_image`` through a real LangGraph turn: the tool runs, the bytes stay out of the loop.
+"""``generate_image`` through a real LangGraph turn: the bytes stay out of the loop.
 
-The model is scripted (no key) and the image model is ``fake/``, but the spec, tool resolution,
-LangChain wrapping, idempotency guard and tracing are the production path.
+Scripted chat model and ``fake/`` image model; everything else is the production path.
 """
 
 from __future__ import annotations
