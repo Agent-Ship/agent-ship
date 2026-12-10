@@ -23,7 +23,9 @@ from agentship.runtime import build_agent
 from fastapi import FastAPI
 
 from .app import create_app
+from .background import open_task_store
 from .registry import AgentRegistry
+from .webhooks import TaskWebhook
 
 #: Environment variables the factory reads. ``serve`` sets these; they are also the
 #: documented way to configure the app when launched by an external ASGI server.
@@ -33,6 +35,8 @@ ENV_CORS_ORIGINS = "AGENTSHIP_CORS_ORIGINS"
 ENV_HSTS = "AGENTSHIP_HSTS"
 ENV_RATE_LIMIT = "AGENTSHIP_RATE_LIMIT"
 ENV_TRUST_FORWARDED_FROM = "AGENTSHIP_TRUST_FORWARDED_FROM"
+#: ``0`` keeps this process from running background tasks (a separate worker drains them).
+ENV_RUN_TASKS = "AGENTSHIP_RUN_TASKS"
 
 
 #: Startup failures are reported here: which spec could not be built, and why.
@@ -74,6 +78,9 @@ def build_from_env() -> FastAPI:
         cors_origins=_split_csv(os.environ.get(ENV_CORS_ORIGINS)),
         hsts=_env_flag(ENV_HSTS),
         rate_limit=_env_flag(ENV_RATE_LIMIT),
+        task_store=open_task_store(os.environ.get("AGENT_SESSION_STORE_URI")),
+        task_webhook=TaskWebhook.from_env(),
+        run_tasks=os.environ.get(ENV_RUN_TASKS, "1").strip().lower() not in ("0", "false", "no"),
     )
 
 

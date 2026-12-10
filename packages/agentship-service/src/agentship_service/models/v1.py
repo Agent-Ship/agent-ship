@@ -231,12 +231,32 @@ class TaskCreateRequest(BaseModel):
     )
 
 
-#: A durable task's lifecycle state (the ``/v1/tasks`` skeleton; full executor → P11).
-TaskStatus = Literal["pending", "running", "completed", "failed", "cancelled"]
+#: A background task's lifecycle state. ``stopping`` means a stop was asked for and the run is
+#: finishing its current step; ``stopped`` and ``paused`` (a HITL interrupt) are resumable.
+TaskStatus = Literal[
+    "pending", "running", "stopping", "stopped", "paused", "completed", "failed", "cancelled"
+]
+
+
+class TaskResumeRequest(BaseModel):
+    """Continue a stopped, paused or failed task from its last checkpoint.
+
+    ``resume_value`` is the human's decision for a task ``paused`` on an interrupt (e.g.
+    ``{"approved": true}``); omit it to continue a stopped or failed run.
+    """
+
+    model_config = {"extra": "forbid"}
+
+    resume_value: Any = Field(default=None, description="Answer to a pending interrupt, if any.")
 
 
 class TaskRef(BaseModel):
-    """A handle to a durable task: its id, tenant-scoped status, and (later) its result."""
+    """A handle to a background task: where it is in its lifecycle, and how it ended.
+
+    ``attempts`` counts how many times a worker picked the task up — more than one means it was
+    resumed (by ``:resume``, or after its worker was lost). ``interrupt`` is the question a
+    ``paused`` task is waiting on; ``error`` says why a ``failed`` one failed.
+    """
 
     id: str
     status: TaskStatus
@@ -244,6 +264,11 @@ class TaskRef(BaseModel):
     session_id: str | None = None
     resume_token: dict | None = None
     result: Any = None
+    interrupt: dict | None = None
+    error: str | None = None
+    attempts: int = 0
+    created_at: float | None = None
+    updated_at: float | None = None
 
 
 class ProblemDetail(BaseModel):

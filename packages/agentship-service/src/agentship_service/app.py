@@ -13,7 +13,9 @@ they land (P04 C1); this module owns the wiring, not the routes.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import AsyncIterator, Sequence
+from contextlib import asynccontextmanager
+from typing import Any
 
 from agentship.auth import AuthProvider
 from fastapi import FastAPI
@@ -21,6 +23,7 @@ from fastapi.openapi.docs import get_redoc_html, get_swagger_ui_html
 from fastapi.responses import HTMLResponse
 from starlette.middleware.cors import CORSMiddleware
 
+from .background import InMemoryTaskStore, TaskStore, TaskWorker
 from .build_info import build_info
 from .errors import install_error_handlers
 from .middleware import (
@@ -38,7 +41,7 @@ from .routers import (
     tasks_router,
     voice_router,
 )
-from .routers.tasks import TaskStore
+from .webhooks import TaskWebhook
 
 
 def create_app(
@@ -51,6 +54,10 @@ def create_app(
     requests_per_second: float = 10.0,
     rate_limit_burst: int = 20,
     title: str = "AgentShip",
+    task_store: TaskStore | None = None,
+    run_tasks: bool = True,
+    task_worker_options: dict[str, Any] | None = None,
+    task_webhook: TaskWebhook | None = None,
 ) -> FastAPI:
     """Build the runtime-service app authenticated by ``auth`` serving ``agents``.
 
@@ -61,14 +68,49 @@ def create_app(
     net only; real rate-limiting is agentgateway's job). The returned app already has a
     public ``GET /healthz`` liveness probe, the public ``GET /studio`` debug UI, the v1
     agent + task routers, and the problem+json error handlers installed.
+
+    ``task_store`` holds ``/v1/tasks`` (in-memory when omitted; ``build_from_env`` passes the
+    Postgres store when ``AGENT_SESSION_STORE_URI`` is set). With ``run_tasks`` the app's lifespan
+    runs a :class:`~agentship_service.background.TaskWorker` over it, configured by
+    ``task_worker_options``; turn it off when separate worker processes drain the store. On
+    shutdown the worker drains its runs at the next step and requeues them. ``task_webhook`` is
+    told of every task that settles, whether its worker or a request settled it.
     """
     # /docs and /redoc are rebuilt by hand below rather than taken from FastAPI's
     # defaults, for one reason: the default pages hard-code FastAPI's own favicon, so a
     # tab of AgentShip API docs was branded as somebody else's project. Same URLs, same
     # Swagger/ReDoc assets — only the favicon differs.
-    app = FastAPI(title=title, docs_url=None, redoc_url=None)
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        """Run the background-task worker for as long as the app serves."""
+        worker = None
+        if run_tasks:
+            worker = TaskWorker(
+                app.state.tasks,
+                app.state.agents,
+                on_settled=task_webhook.notify if task_webhook is not None else None,
+                **(task_worker_options or {}),
+            )
+            await worker.start()
+            app.state.task_worker = worker
+        try:
+            yield
+        finally:
+            if worker is not None:
+                await worker.aclose()
+                app.state.task_worker = None
+            if task_webhook is not None:
+                await task_webhook.aclose()
+            close = getattr(app.state.tasks, "aclose", None)
+            if close is not None:
+                await close()
+
+    app = FastAPI(title=title, docs_url=None, redoc_url=None, lifespan=lifespan)
     app.state.agents = agents if agents is not None else AgentRegistry()
-    app.state.tasks = TaskStore()
+    app.state.tasks = task_store if task_store is not None else InMemoryTaskStore()
+    app.state.task_worker = None
+    app.state.task_webhook = task_webhook
     install_error_handlers(app)
 
     @app.get("/healthz", include_in_schema=False)
