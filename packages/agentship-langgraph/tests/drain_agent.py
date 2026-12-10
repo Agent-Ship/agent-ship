@@ -1,9 +1,6 @@
-"""A three-step durable agent for the drain-to-stop tests. Not collected (no ``test_`` prefix).
+"""A three-step durable agent for the drain-to-stop tests; ``FIRINGS`` records each step.
 
-The scripted model asks for ``step`` once per graph turn until ``STEPS`` results are in, then
-answers. It decides from the message history, not a counter, so a resumed run — whose model has
-never been called — picks up at the right step. ``FIRINGS`` records every ``step`` that ran;
-``ON_STEP`` lets a test act from inside a step (e.g. request a stop while it is in flight).
+The model decides from the history, so a resumed run picks up at the right step.
 """
 
 from __future__ import annotations

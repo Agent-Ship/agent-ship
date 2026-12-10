@@ -1,8 +1,4 @@
-"""Retention against a real Postgres: what ``prune`` deletes, and everything it must not.
-
-The tables are shared with other tests, so each test plants rows under fresh ids and asserts on
-those rows; the counts are lower bounds.
-"""
+"""Retention on real Postgres. Tables are shared: tests plant fresh ids; counts are lower bounds."""
 
 from __future__ import annotations
 
@@ -10,8 +6,8 @@ import uuid
 
 import pytest
 from agentship.context import Caller
-from agentship_service.background import PostgresTaskStore, TaskRecord
-from agentship_service.retention import prune
+from agentship_service.tasks import PostgresTaskStore, TaskRecord
+from agentship_service.tasks.retention import prune
 
 
 async def _sql(uri: str, query: str, params: tuple = ()) -> list:

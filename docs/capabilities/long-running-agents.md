@@ -4,7 +4,7 @@ Start a run that keeps going without holding an HTTP request open, watch where i
 and resume it from its last checkpoint — after a stop, a crash, or a restart.
 
 > **Prerequisite:** [durable-resume.md](durable-resume.md). That page makes one turn survive a
-> crash; this one gives the turn a lifecycle of its own. Design: [ADR-0011](../decisions/0011-background-runs-on-postgres-with-drain-to-stop.md).
+> crash; this one gives the turn a lifecycle of its own.
 
 ## What you get
 
@@ -122,7 +122,7 @@ agentship db prune --older-than 30 --allow-delete   # run it from cron
 | Stopping between steps | **LangGraph `RunControl` drain** (consumed) | Finishes the running superstep, checkpoints, stops. |
 | A queue several workers share | **Postgres `FOR UPDATE SKIP LOCKED`** (consumed) | No broker to operate. |
 | `StopSignal` / `RunStopped` | **We build it** — vendor-free | So no LangGraph type crosses the engine seam. |
-| Task lifecycle, leases, recovery | **We build it** — `agentship_service.background` | App logic: ownership, tenancy, who resumes what. |
+| Task lifecycle, leases, recovery | **We build it** — `agentship_service.tasks` | App logic: ownership, tenancy, who resumes what. |
 
 ## Status & limits
 

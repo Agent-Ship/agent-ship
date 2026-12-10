@@ -1,10 +1,4 @@
-"""Background tasks over HTTP: ``/v1/tasks`` started, stopped, resumed and cancelled.
-
-The agent (``long_agent.py``) runs three slow steps. Each test holds a step open with ``GATE``,
-does something to the task mid-run over the API — ``:stop``, ``:resume``, ``:cancel`` — and then
-counts which steps actually ran. The property every test checks is the one a long-running agent
-exists for: work that finished before the interruption is never done again.
-"""
+"""``/v1/tasks`` over HTTP: stop, resume and cancel never redo a finished step."""
 
 from __future__ import annotations
 
@@ -214,10 +208,7 @@ def test_events_stream_a_running_task_until_it_completes() -> None:
 
 
 def test_events_follow_a_stop_and_end_when_the_task_is_stopped() -> None:
-    """The stop reaches the stream and the stream ends at ``stopped``.
-
-    ``stopping`` may be coalesced away: a state that lasts less than one read is not replayed.
-    """
+    """A stop reaches the stream, which ends at ``stopped`` (``stopping`` may be coalesced)."""
     long_agent.GATE.clear()
     with _client() as client:
         task_id = _create(client)

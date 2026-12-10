@@ -1,10 +1,4 @@
-"""The task worker: a long run that is stopped, drained, recovered after a lost worker, or killed.
-
-The agent (``long_agent.py``) runs three slow steps. Each test holds a step open with ``GATE``,
-does something to the worker mid-run — stops it, shuts it down, lets its lease lapse, kills its
-process — and then counts which steps actually ran. The property every test checks is the one a
-long-running agent exists for: work that finished before the interruption is never done again.
-"""
+"""The task worker: stop, shutdown, lost lease and SIGKILL never redo a finished step."""
 
 from __future__ import annotations
 
@@ -25,7 +19,7 @@ from agentship.context import Caller
 from agentship.runtime import build_agent
 from agentship.spec import AgentSpec
 from agentship_service import AgentRegistry
-from agentship_service.background import (
+from agentship_service.tasks import (
     InMemoryTaskStore,
     PostgresTaskStore,
     TaskRecord,
@@ -109,10 +103,7 @@ async def test_a_stop_reaches_the_running_turn_and_it_stops_after_its_step() -> 
 
 
 async def test_worker_shutdown_drains_and_requeues_for_the_next_worker() -> None:
-    """SIGTERM path: a closing worker stops at the step boundary and puts the task back.
-
-    A rolling deploy must neither lose a run nor restart it: the next worker resumes it.
-    """
+    """SIGTERM: a closing worker stops at a step boundary and requeues; the next one resumes."""
     store = InMemoryTaskStore()
     agents = _agents()
     record = TaskRecord.new(Caller(user_id="u", tenant_id="t"), "worker", "go", None)
@@ -139,10 +130,7 @@ async def test_worker_shutdown_drains_and_requeues_for_the_next_worker() -> None
 
 
 async def test_a_task_whose_worker_died_is_recovered_when_its_lease_lapses() -> None:
-    """A worker that vanished left a ``running`` row; once its lease lapses another takes it.
-
-    It died before its first checkpoint, so nothing is resumable and the run starts — exactly once.
-    """
+    """A vanished worker's task is reclaimed once its lease lapses, and runs exactly once."""
     store = InMemoryTaskStore()
     record = TaskRecord.new(Caller(user_id="u", tenant_id="t"), "worker", "go", None)
     record.status, record.worker_id, record.attempts = "running", "dead", 1
@@ -213,10 +201,9 @@ async def test_a_graced_stop_from_another_replica_is_forced_through_the_heartbea
 def test_sigkilled_worker_is_recovered_by_a_new_process_from_its_checkpoint(
     postgres_uri, tmp_path
 ) -> None:
-    """Kill -9 a worker process mid-step 2; a NEW worker process finishes the task.
+    """Kill -9 a worker mid-step 2: a new process finishes without redoing step 1.
 
-    Step 1 had finished and been checkpointed, so it must not run again. Step 2 was mid-flight
-    — it is re-run, which is why a step with a side effect goes through the idempotency ledger.
+    Step 2 re-runs, which is why side-effecting steps go through the idempotency ledger.
     """
     store = PostgresTaskStore(postgres_uri)
     record = TaskRecord.new(

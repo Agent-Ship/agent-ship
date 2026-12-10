@@ -1,13 +1,6 @@
-"""A slow, multi-step durable agent for the background-task tests — in-process or as a child.
+"""A slow three-step durable agent for task tests; ``GATE`` holds steps, ``FIRINGS`` counts them.
 
-Not collected by pytest (no ``test_`` prefix). The model asks for ``step`` once per turn of the
-graph, ``STEPS`` times, then answers; every ``step`` call is recorded, so a test can count which
-steps ran and how often. In process, ``GATE`` holds each step open until the test releases it. As
-a child process (``python long_agent.py``) it runs a :class:`TaskWorker` over Postgres and hangs
-forever inside step ``LONG_HANG_AT`` so a test can ``SIGKILL`` it there.
-
-Environment (child mode): ``AGENT_SESSION_STORE_URI``, ``LONG_DIR`` (firings + ready marker),
-``LONG_HANG_AT`` (0 = never hang), ``LONG_TASK`` (the task id to wait for).
+As a child process it runs a ``TaskWorker`` and hangs in step ``LONG_HANG_AT`` for SIGKILL.
 """
 
 from __future__ import annotations
@@ -57,10 +50,9 @@ step = Tool("step", "one slow unit of work", _step, args_schema=_StepArgs)
 
 
 class StepModel(BaseChatModel):
-    """Calls ``step`` until ``STEPS`` results are in, then answers — decided from the history.
+    """Calls ``step`` until ``STEPS`` results are in, then answers.
 
-    From the history, not a counter, because a resumed run (possibly in a new process) has a
-    model that has never been called and must still pick up at the right step.
+    Decided from the history, so a resumed run in a new process picks up at the right step.
     """
 
     model: str = "openai/gpt-4o-mini"
@@ -102,7 +94,7 @@ async def _main() -> None:
     import agentship_langgraph.models as models
     from agentship.runtime import build_agent
     from agentship_service import AgentRegistry
-    from agentship_service.background import PostgresTaskStore, TaskWorker
+    from agentship_service.tasks import PostgresTaskStore, TaskWorker
 
     models.resolve_model = lambda *a, **k: StepModel()
     store = PostgresTaskStore(os.environ["AGENT_SESSION_STORE_URI"])

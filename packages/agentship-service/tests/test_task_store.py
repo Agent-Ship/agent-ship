@@ -1,10 +1,4 @@
-"""The :class:`TaskStore` contract — every lifecycle transition, against every store.
-
-Each transition is conditional, so two writers racing on one task cannot both win: a second
-claim gets nothing, only the lease holder can renew or finish, and a stop or resume of a task in
-the wrong state returns ``None`` instead of rewriting it. The ``store`` fixture is parametrized so
-a store that joins the contract runs the same assertions.
-"""
+"""The :class:`TaskStore` contract, run against every store: each transition has one winner."""
 
 from __future__ import annotations
 
@@ -13,7 +7,7 @@ import uuid
 
 import pytest
 from agentship.context import Caller
-from agentship_service.background import (
+from agentship_service.tasks import (
     InMemoryTaskStore,
     PostgresTaskStore,
     TaskRecord,

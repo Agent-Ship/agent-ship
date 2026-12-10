@@ -23,9 +23,8 @@ from agentship.runtime import build_agent
 from fastapi import FastAPI
 
 from .app import create_app
-from .background import open_task_store
 from .registry import AgentRegistry
-from .webhooks import TaskWebhook
+from .tasks import TaskWebhook, open_task_store
 
 #: Environment variables the factory reads. ``serve`` sets these; they are also the
 #: documented way to configure the app when launched by an external ASGI server.

@@ -162,12 +162,7 @@ _INTERRUPT_KEY = "__interrupt__"
 
 
 def _drain_control() -> RunControl | None:
-    """Bridge the turn's vendor-free :class:`~agentship.stop.StopSignal` to LangGraph's drain.
-
-    ``None`` when nobody can stop this turn. Otherwise a fresh ``RunControl`` that is drained the
-    moment the signal is requested, so the graph finishes the running superstep, checkpoints it,
-    and raises ``GraphDrained`` instead of starting the next one.
-    """
+    """A LangGraph ``RunControl`` drained when :data:`current_stop` fires; ``None`` if unset."""
     signal = current_stop.get()
     if signal is None:
         return None

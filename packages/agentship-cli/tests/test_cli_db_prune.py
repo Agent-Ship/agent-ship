@@ -1,15 +1,11 @@
-"""``agentship db prune``: count-only unless ``--allow-delete``, and it needs a database URL.
-
-Offline: the retention call is replaced, so these test the command's gate and output only; the
-deletes themselves are tested against Postgres in ``agentship-service``'s ``test_retention.py``.
-"""
+"""``agentship db prune``: count-only unless ``--allow-delete``; needs a database URL. Offline."""
 
 from __future__ import annotations
 
-import agentship_service.retention as retention
+import agentship_service.tasks.retention as retention
 import pytest
 from agentship_cli.main import main
-from agentship_service.retention import Pruned
+from agentship_service.tasks.retention import Pruned
 from click.testing import CliRunner
 
 

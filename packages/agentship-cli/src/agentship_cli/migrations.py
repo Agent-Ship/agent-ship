@@ -87,15 +87,10 @@ def _create_tool_ledger_table(database_url: str) -> None:
 
 
 def _create_tasks_table(database_url: str) -> None:
-    """Create the background-task table, idempotently.
-
-    ``/v1/tasks`` keeps each run's lifecycle — owner, status, the worker holding its lease — in
-    this table, so a run outlives the request that started it and the worker that ran it. Its
-    progress is the checkpoint thread, which ``0001`` already created.
-    """
+    """Create the ``agent_tasks`` table (task lifecycle; progress stays in checkpoints)."""
     import asyncio
 
-    from agentship_service.background import create_tasks_table
+    from agentship_service.tasks import create_tasks_table
 
     asyncio.run(create_tasks_table(database_url))
 
@@ -104,7 +99,7 @@ def _add_task_stop_deadline(database_url: str) -> None:
     """Add ``agent_tasks.stop_deadline``, idempotently: when a ``:stop?grace=`` force-stops."""
     import asyncio
 
-    from agentship_service.background import add_stop_deadline_column
+    from agentship_service.tasks import add_stop_deadline_column
 
     asyncio.run(add_stop_deadline_column(database_url))
 

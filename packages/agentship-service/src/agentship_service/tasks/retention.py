@@ -1,17 +1,6 @@
-"""Retention: delete what finished background tasks leave behind, once nothing can need it.
+"""Retention: prune finished tasks, their orphaned checkpoints and settled ledger rows.
 
-Every task keeps a row in ``agent_tasks`` and, through its session, a LangGraph checkpoint
-thread; side-effecting tools add rows to the idempotency ledger. None of it expires on its own.
-:func:`prune` (``agentship db prune``) deletes, in one transaction:
-
-* **task rows** that ended for good — ``completed`` or ``cancelled`` — longer ago than the cutoff.
-  A ``stopped``, ``paused`` or ``failed`` task can still be resumed, so it is never pruned;
-* **checkpoints** (``checkpoints``, ``checkpoint_writes``, ``checkpoint_blobs``) of those tasks'
-  sessions, unless a task that is kept still uses the same session;
-* **ledger rows** that settled (``done``) longer ago than the cutoff. A ``pending`` row means a
-  crash left a side effect unconfirmed; it stays until an operator resolves it.
-
-Without ``apply`` the same deletes run and are rolled back, so the counts are exact.
+Resumable tasks and ``pending`` ledger rows are kept; without ``apply`` it only counts.
 """
 
 from __future__ import annotations
@@ -20,7 +9,8 @@ from dataclasses import dataclass
 
 from agentship.primitives.ledger import LEDGER_TABLE
 
-from .background import TASKS_TABLE, TERMINAL
+from .postgres import TASKS_TABLE
+from .store import TERMINAL
 
 #: LangGraph's checkpoint tables, all keyed by ``thread_id`` (the task's ``session_id``).
 CHECKPOINT_TABLES = ("checkpoint_writes", "checkpoint_blobs", "checkpoints")

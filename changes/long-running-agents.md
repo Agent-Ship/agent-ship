@@ -13,7 +13,7 @@
   `RunStopped`, and `agent.resume(session_id=...)` runs only the steps that are left. A turn with
   no signal set runs exactly as before. `agentship-langgraph` now needs `langgraph>=1.2` (for
   `RunControl`).
-- **A task's lifecycle has a store of its own.** `agentship_service.background` adds
+- **A task's lifecycle has a store of its own.** `agentship_service.tasks` adds
   `TaskRecord` (owner, status, mode, lease holder, outcome) and the `TaskStore` contract that
   every lifecycle transition goes through — claim, heartbeat, finish, stop, resume, cancel — each
   one conditional so two racing writers cannot both win, plus `InMemoryTaskStore`. A claim of a
@@ -42,9 +42,7 @@
 
 - **Long-running agents are documented.** [Long-running agents](capabilities/long-running-agents.md)
   covers the task lifecycle, the `/v1/tasks` verbs, what a stop and a crash guarantee, and the
-  limits of this first slice; [ADR-0011](decisions/0011-background-runs-on-postgres-with-drain-to-stop.md)
-  records why tasks live in Postgres beside the checkpoints and stop by draining rather than
-  adopting Temporal, Celery or LangGraph's Agent Server.
+  limits of this first slice.
 - **Follow a background task without polling.** `GET /v1/tasks/{id}:events` streams the task as
   Server-Sent `status` events, one per visible change, each carrying its `TaskRef`, and ends once
   the task settles (`stopped`, `paused`, `failed`, `completed`, `cancelled`). It reads the shared

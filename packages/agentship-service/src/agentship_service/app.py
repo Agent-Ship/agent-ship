@@ -23,7 +23,6 @@ from fastapi.openapi.docs import get_redoc_html, get_swagger_ui_html
 from fastapi.responses import HTMLResponse
 from starlette.middleware.cors import CORSMiddleware
 
-from .background import InMemoryTaskStore, TaskStore, TaskWorker
 from .build_info import build_info
 from .errors import install_error_handlers
 from .middleware import (
@@ -41,7 +40,7 @@ from .routers import (
     tasks_router,
     voice_router,
 )
-from .webhooks import TaskWebhook
+from .tasks import InMemoryTaskStore, TaskStore, TaskWebhook, TaskWorker
 
 
 def create_app(
@@ -59,22 +58,9 @@ def create_app(
     task_worker_options: dict[str, Any] | None = None,
     task_webhook: TaskWebhook | None = None,
 ) -> FastAPI:
-    """Build the runtime-service app authenticated by ``auth`` serving ``agents``.
+    """Build the service app: ``auth``, the ``agents`` catalog, v1 and task routes, Studio, healthz.
 
-    ``agents`` is the catalog the v1 routes invoke and discover (an empty registry when
-    omitted). ``cors_origins`` is an explicit allow-list (never ``*`` with credentials);
-    ``hsts`` turns on Strict-Transport-Security for a TLS deployment. ``rate_limit`` enables
-    the optional in-process token-bucket limiter (off by default — a gateway-free safety
-    net only; real rate-limiting is agentgateway's job). The returned app already has a
-    public ``GET /healthz`` liveness probe, the public ``GET /studio`` debug UI, the v1
-    agent + task routers, and the problem+json error handlers installed.
-
-    ``task_store`` holds ``/v1/tasks`` (in-memory when omitted; ``build_from_env`` passes the
-    Postgres store when ``AGENT_SESSION_STORE_URI`` is set). With ``run_tasks`` the app's lifespan
-    runs a :class:`~agentship_service.background.TaskWorker` over it, configured by
-    ``task_worker_options``; turn it off when separate worker processes drain the store. On
-    shutdown the worker drains its runs at the next step and requeues them. ``task_webhook`` is
-    told of every task that settles, whether its worker or a request settled it.
+    With ``run_tasks`` the lifespan runs a ``TaskWorker``; ``task_webhook`` hears of settled tasks.
     """
     # /docs and /redoc are rebuilt by hand below rather than taken from FastAPI's
     # defaults, for one reason: the default pages hard-code FastAPI's own favicon, so a

@@ -1,15 +1,6 @@
-"""Task webhooks: tell an operator's endpoint when a background task settles.
+"""Webhooks: POST each settled task, HMAC-signed, to ``AGENTSHIP_TASK_WEBHOOK_URL``.
 
-A task that settles — ``stopped``, ``paused``, ``failed``, ``completed`` or ``cancelled`` — is
-POSTed as ``{"event": "task.settled", "task": <TaskRef>}`` to one URL the operator configures
-(``AGENTSHIP_TASK_WEBHOOK_URL``). The URL is deployment config, never a client field, so a caller
-cannot point the service at an internal address. With ``AGENTSHIP_TASK_WEBHOOK_SECRET`` set, each
-delivery carries ``X-AgentShip-Signature: sha256=<hex>``, an HMAC-SHA256 of the body, so the
-receiver can tell it came from this service.
-
-Delivery is at-least-once from the process that settled the task: a failed POST is retried with
-backoff, then logged and dropped. It never delays or fails the task itself. A receiver that must
-not miss one reconciles with ``GET /v1/tasks``.
+Retried with backoff, then logged and dropped; delivery never delays or fails the task.
 """
 
 from __future__ import annotations
@@ -23,7 +14,7 @@ import logging
 import os
 import urllib.request
 
-from .background import TaskRecord
+from .store import TaskRecord
 
 _log = logging.getLogger("agentship.service.webhooks")
 
@@ -64,7 +55,7 @@ class TaskWebhook:
 
     def notify(self, record: TaskRecord) -> None:
         """Schedule delivery of ``record``; returns at once."""
-        from .routers.tasks import task_ref
+        from ..routers.tasks import task_ref
 
         body = json.dumps(
             {"event": "task.settled", "task": task_ref(record).model_dump(mode="json")}

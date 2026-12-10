@@ -1,8 +1,4 @@
-"""Task webhooks: a settled task is POSTed, signed, to the operator's URL; it never fails the task.
-
-A real HTTP server on a loopback port stands in for the receiver, so the test reads what crossed
-the wire: the body, the event header and the HMAC signature.
-"""
+"""Webhooks: a settled task is POSTed, signed, to a loopback receiver; it never fails the task."""
 
 from __future__ import annotations
 
@@ -16,7 +12,7 @@ from agentship.auth import ApiKeyAuthProvider, EnvApiKeyStore
 from agentship.runtime import build_agent
 from agentship.spec import AgentSpec
 from agentship_service import AgentRegistry, create_app
-from agentship_service.webhooks import TaskWebhook, sign
+from agentship_service.tasks.webhooks import TaskWebhook, sign
 from fastapi.testclient import TestClient
 
 _KEYS = json.dumps([{"key": "acme", "user": "u1", "tenant": "acme", "scopes": ["*"]}])

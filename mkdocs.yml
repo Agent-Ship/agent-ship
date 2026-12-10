@@ -117,7 +117,6 @@ nav:
       - "0005 — Lockstep versioning, tag-triggered releases": decisions/0005-lockstep-versioning-and-tag-triggered-releases.md
       - "0006 — Voice cascade behind one tiny seam": decisions/0006-voice-cascade-behind-one-tiny-seam.md
       - "0008 — Image generation behind a port and a sink": decisions/0008-image-generation-behind-a-port-and-a-sink.md
-      - "0011 — Long-running agents on Postgres, drain to stop": decisions/0011-background-runs-on-postgres-with-drain-to-stop.md
   - Releasing: RELEASING.md
   - Changelog: CHANGELOG.md
 

@@ -1,14 +1,6 @@
-"""Background tasks: start a long run, watch it, stop it, resume it — tenant-scoped.
+"""``/v1/tasks``: start a background run, watch it, stop it, resume it or cancel it.
 
-``POST /v1/tasks`` returns ``202`` with a ``pending`` handle and never waits for the turn; a
-:class:`~agentship_service.background.TaskWorker` runs it. ``GET /v1/tasks/{id}`` shows where it
-is, and ``GET /v1/tasks/{id}:events`` streams it as Server-Sent Events. ``:stop`` asks the run to
-stop after the step it is in (its progress is already checkpointed); ``:resume`` continues it from
-there; ``:cancel`` ends it for good.
-
-Tenant isolation is unchanged from the skeleton this replaces: every task is stamped with the
-creating caller's tenant and every read or write runs ``guard_tenant``, so another tenant's task is
-hidden as 404 on a read and refused as 403 on a write.
+Every task is tenant-scoped: another tenant's task is a 404 on a read and a 403 on a write.
 """
 
 from __future__ import annotations
@@ -22,9 +14,9 @@ from agentship.tenancy import current_tenant_id, guard_tenant
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sse_starlette.sse import EventSourceResponse
 
-from ..background import RESUMABLE, TERMINAL, TaskRecord, TaskStore, TaskWorker
 from ..middleware import get_caller
 from ..models.v1 import TaskCreateRequest, TaskRef, TaskResumeRequest
+from ..tasks import RESUMABLE, TERMINAL, TaskRecord, TaskStore, TaskWorker
 from ._common import get_agents, resolve_agent
 
 router = APIRouter(prefix="/v1/tasks", tags=["tasks"])
@@ -89,11 +81,7 @@ async def create_task(
     caller: Caller = Depends(get_caller),
     store: TaskStore = Depends(get_tasks),
 ) -> TaskRef:
-    """Enqueue a background run for the caller's tenant and return its handle (202 Accepted).
-
-    Requires ``agent:{agent}:invoke`` — enqueuing a run is an invocation. The task runs as the
-    caller who created it; no client-supplied identity can widen that.
-    """
+    """Enqueue a run as the caller (needs ``agent:{agent}:invoke``); 202 with its handle."""
     authorize(caller, agent=body.agent, verb="invoke")
     record = TaskRecord.new(caller, body.agent, body.input, body.session_id)
     record.tenant_id = current_tenant_id()
@@ -119,14 +107,9 @@ async def task_events(
     _caller: Caller = Depends(get_caller),
     store: TaskStore = Depends(get_tasks),
 ) -> EventSourceResponse:
-    """Stream a task as Server-Sent ``status`` events until it settles, instead of polling.
+    """Stream ``status`` SSE events, one per visible change, until the task settles.
 
-    Each event's data is the task's :class:`TaskRef`. The first is sent at once; another follows
-    whenever anything a client can see changes (a lease renewal alone is not a change); a state
-    shorter than one read of the store may be skipped, never a settled one. The stream
-    ends after the event for a settled status — ``stopped``, ``paused``, ``failed``, ``completed``
-    or ``cancelled``; after a ``:resume``, open it again. It reads the shared store, so it follows
-    a task whichever replica runs it. Declared before ``/{task_id}``, which would otherwise match.
+    Polls the shared store, so it works across replicas; must stay declared before ``/{task_id}``.
     """
     record = await _guarded(store, task_id)
     interval: float = getattr(request.app.state, "task_event_interval", 0.5)
@@ -171,13 +154,9 @@ async def stop_task(
     caller: Caller = Depends(get_caller),
     store: TaskStore = Depends(get_tasks),
 ) -> TaskRef:
-    """Stop a task after the step it is running; ``:resume`` continues it from there.
+    """Stop after the current step; with ``?grace=N``, cut that step off after N seconds.
 
-    A pending task stops at once. A running one moves to ``stopping`` and becomes ``stopped`` when
-    its worker reaches the next step boundary — the step in flight is finished and checkpointed,
-    never torn in half. With ``?grace=N``, a step still running ``N`` seconds later is cut off
-    instead: the task ends ``stopped`` with an ``error`` saying so, and ``:resume`` runs that step
-    again from the last checkpoint. 409 for a task that has already ended.
+    A pending task stops at once; 409 if the task already ended.
     """
     record = await _guarded(store, task_id)
     authorize(caller, agent=record.agent, verb="invoke")
@@ -198,10 +177,9 @@ async def resume_task(
     caller: Caller = Depends(get_caller),
     store: TaskStore = Depends(get_tasks),
 ) -> TaskRef:
-    """Queue a stopped, paused or failed task to continue from its last checkpoint (202).
+    """Queue a stopped, paused or failed task to continue from its checkpoint (202).
 
-    Only a ``durability: checkpoint`` agent has a checkpoint to continue from; any other is a 400,
-    never a silent restart from the top.
+    Non-durable agents have no checkpoint, so they get a 400 rather than a restart.
     """
     record = await _guarded(store, task_id)
     authorize(caller, agent=record.agent, verb="invoke")
@@ -226,11 +204,7 @@ async def cancel_task(
     _caller: Caller = Depends(get_caller),
     store: TaskStore = Depends(get_tasks),
 ) -> TaskRef:
-    """Cancel a task for good (403 if it belongs to another tenant, 409 if it already ended).
-
-    A running task is stopped at its next step boundary, like ``:stop``, but ends ``cancelled``
-    and cannot be resumed.
-    """
+    """Cancel a task for good: a running one drains like ``:stop`` but ends ``cancelled``."""
     record = await _guarded(store, task_id)
     if record.status in TERMINAL:
         raise _conflict(record, "cancelled")

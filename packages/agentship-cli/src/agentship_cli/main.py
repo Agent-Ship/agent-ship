@@ -1196,14 +1196,11 @@ def _apply_migrations(migrations: list[Migration], database_url: str | None) -> 
     help="Actually delete. Without this flag the command only counts what would go.",
 )
 def prune(older_than: float, database_url: str | None, allow_delete: bool) -> None:
-    """Delete finished background tasks, their checkpoints and settled ledger rows.
+    """Delete finished tasks older than ``--older-than`` days, their checkpoints, old ledger rows.
 
-    Deletes ``completed``/``cancelled`` tasks that ended more than ``--older-than`` days ago,
-    the checkpoints of their sessions (unless a kept task shares the session) and ``done``
-    idempotency-ledger rows as old. Resumable tasks and ``pending`` ledger rows are never
-    deleted. **Count-only by default**; ``--allow-delete`` commits the deletes.
+    Resumable tasks and ``pending`` ledger rows are kept. Count-only unless ``--allow-delete``.
     """
-    from agentship_service.retention import prune as prune_database
+    from agentship_service.tasks.retention import prune as prune_database
 
     resolved = _resolve_database_url(database_url)
     if resolved is None:

@@ -1,14 +1,6 @@
-"""Cooperative stop for a long-running turn — the vendor-free half of "stop and resume later".
+"""Cooperative stop: a :class:`StopSignal` in :data:`current_stop` asks a turn to stop.
 
-A :class:`StopSignal` is how a caller outside the run (a task worker, a SIGTERM handler, an HTTP
-``:stop``) asks the run to stop. It does not cancel anything: an engine that supports stopping
-subscribes to it and stops at its next safe boundary, after the step that is running has finished
-and been checkpointed, then raises :class:`~agentship.errors.RunStopped`. The run is resumed later
-with ``agent.resume(session_id=...)`` from that checkpoint.
-
-The signal travels in :data:`current_stop`, a context variable, so neither ``RunnableAgent.run`` nor
-the ``Engine`` interface changes shape: the caller sets it around the turn and the engine reads it.
-An engine that cannot stop between steps ignores it, and its turn simply runs to the end.
+A supporting engine stops at its next step boundary and raises ``RunStopped``; others ignore it.
 """
 
 from __future__ import annotations

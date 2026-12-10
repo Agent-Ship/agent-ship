@@ -1,10 +1,4 @@
-"""The cooperative stop seam: a :class:`StopSignal` carried in :data:`current_stop`.
-
-An engine subscribes to the signal and stops at its next safe boundary, so the properties that
-matter are the ones an engine relies on: a listener fires exactly once, a late subscriber still
-hears a stop that was already asked for, the first reason wins, and the signal is scoped to the
-context that set it.
-"""
+"""The stop seam: listeners fire once, late subscribers still hear a stop, the first reason wins."""
 
 from __future__ import annotations
 

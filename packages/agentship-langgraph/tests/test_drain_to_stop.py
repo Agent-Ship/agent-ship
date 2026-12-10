@@ -1,10 +1,4 @@
-"""A requested :class:`~agentship.stop.StopSignal` stops a LangGraph turn at a step boundary.
-
-The engine bridges the signal to LangGraph's ``RunControl.request_drain``: the superstep in flight
-finishes and is checkpointed, then ``GraphDrained`` becomes ``RunStopped``. What a long-running
-agent needs from that is checked by counting the steps that ran — a stop asked for mid-step lets
-that step finish but starts no other, and resuming by session runs only what is left.
-"""
+"""A requested stop ends a LangGraph turn at a step boundary, and resume runs only what is left."""
 
 from __future__ import annotations
 

@@ -239,10 +239,9 @@ TaskStatus = Literal[
 
 
 class TaskResumeRequest(BaseModel):
-    """Continue a stopped, paused or failed task from its last checkpoint.
+    """Continue a stopped, paused or failed task from its checkpoint.
 
-    ``resume_value`` is the human's decision for a task ``paused`` on an interrupt (e.g.
-    ``{"approved": true}``); omit it to continue a stopped or failed run.
+    ``resume_value`` answers a ``paused`` task's interrupt, e.g. ``{"approved": true}``.
     """
 
     model_config = {"extra": "forbid"}
@@ -251,11 +250,9 @@ class TaskResumeRequest(BaseModel):
 
 
 class TaskRef(BaseModel):
-    """A handle to a background task: where it is in its lifecycle, and how it ended.
+    """A background task's state and outcome.
 
-    ``attempts`` counts how many times a worker picked the task up — more than one means it was
-    resumed (by ``:resume``, or after its worker was lost). ``interrupt`` is the question a
-    ``paused`` task is waiting on; ``error`` says why a ``failed`` one failed.
+    ``attempts`` > 1 means it was resumed; ``interrupt`` is a paused task's question.
     """
 
     id: str
