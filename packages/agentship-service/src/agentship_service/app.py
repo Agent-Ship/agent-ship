@@ -13,16 +13,19 @@ they land (P04 C1); this module owns the wiring, not the routes.
 
 from __future__ import annotations
 
+import os
 from collections.abc import Sequence
+from pathlib import Path
 
 from agentship.auth import AuthProvider
 from fastapi import FastAPI
 from fastapi.openapi.docs import get_redoc_html, get_swagger_ui_html
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse
 from starlette.middleware.cors import CORSMiddleware
 
 from .build_info import build_info
 from .errors import install_error_handlers
+from .metrics import PROMETHEUS_CONTENT_TYPE, render_prometheus_metrics
 from .middleware import (
     AuthMiddleware,
     ProblemFallbackMiddleware,
@@ -80,6 +83,35 @@ def create_app(
         latest?" should be answerable from outside.
         """
         return {"status": "ok", **build_info()}
+
+    @app.get("/readyz", include_in_schema=False)
+    async def readyz() -> JSONResponse:
+        """Unauthenticated readiness probe; checks ``AGENTSHIP_DATA_DIR`` is writable when set."""
+        data_dir = os.environ.get("AGENTSHIP_DATA_DIR", "").strip()
+        if data_dir:
+            path = Path(data_dir)
+            if not path.is_dir() or not os.access(path, os.W_OK):
+                return JSONResponse(
+                    status_code=503,
+                    content={
+                        "status": "not_ready",
+                        "reason": f"AGENTSHIP_DATA_DIR {data_dir!r} is not a writable directory",
+                    },
+                )
+        return JSONResponse(
+            status_code=200,
+            content={
+                "status": "ready",
+                "agents": len(app.state.agents),
+                "data_dir": data_dir or None,
+            },
+        )
+
+    @app.get("/metrics", include_in_schema=False)
+    async def metrics() -> PlainTextResponse:
+        """Unauthenticated Prometheus metrics endpoint for KEDA and cluster scraping."""
+        body = await render_prometheus_metrics(app)
+        return PlainTextResponse(body, media_type=PROMETHEUS_CONTENT_TYPE)
 
     @app.get("/docs", include_in_schema=False)
     async def swagger_ui() -> HTMLResponse:

@@ -1,0 +1,107 @@
+name: Helm Chart Smoke Test
+
+on:
+  pull_request:
+    paths:
+      - deploy/charts/**
+      - Dockerfile
+      - .github/workflows/helm-smoke.yml
+  workflow_dispatch:
+
+concurrency:
+  group: helm-smoke-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint-and-template:
+    name: Helm lint and template matrix
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Helm
+        uses: azure/setup-helm@v4
+        with:
+          version: v3.17.3
+
+      - name: Lint chart
+        run: helm lint deploy/charts/agentship
+
+      - name: Render chart profiles
+        run: |
+          helm template smoke deploy/charts/agentship > /dev/null
+          helm template smoke deploy/charts/agentship --set worker.enabled=true --set persistence.enabled=true > /dev/null
+          helm template smoke deploy/charts/agentship --set cnpg.enabled=true --set worker.enabled=true > /dev/null
+          helm template smoke deploy/charts/agentship --set otelCollector.enabled=true --set metrics.serviceMonitor.enabled=true > /dev/null
+          helm template smoke deploy/charts/agentship --set kagent.enabled=true > /dev/null
+          helm template smoke deploy/charts/agentship --set worker.enabled=true --set keda.enabled=true > /dev/null
+
+  kind-smoke:
+    name: kind cluster smoke test
+    runs-on: ubuntu-latest
+    needs: lint-and-template
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build local runtime image
+        run: DOCKER_BUILDKIT=1 docker build -t agentship:smoke .
+
+      - name: Create kind cluster
+        uses: helm/kind-action@v1.12.0
+        with:
+          cluster_name: agentship-smoke
+
+      - name: Load image into kind
+        run: kind load docker-image agentship:smoke --name agentship-smoke
+
+      - name: Install Helm chart with inline echo agent and OTel Collector
+        run: |
+          cat > /tmp/smoke-values.yaml <<'EOF'
+          image:
+            repository: agentship
+            tag: smoke
+            pullPolicy: Never
+          auth:
+            apiKeys: '[{"key":"smoke-key","user":"ci","tenant":"smoke","scopes":["*"]}]'
+          otelCollector:
+            enabled: true
+          agents:
+            inlineSpecs:
+              hello.yaml: |
+                name: hello
+                engine: echo
+                prompt: smoke test echo agent
+                a2a:
+                  expose: true
+                  security: [apiKey]
+          EOF
+          helm install agentship deploy/charts/agentship -f /tmp/smoke-values.yaml
+
+      - name: Wait for API and OTel Collector rollouts
+        run: |
+          kubectl rollout status deployment/agentship --timeout=180s
+          kubectl rollout status deployment/agentship-otel-collector --timeout=180s
+
+      - name: Verify /healthz, /readyz, A2A discovery, /v1 invoke, and OTLP trace delivery
+        run: |
+          kubectl port-forward svc/agentship 18000:8000 &
+          PF_PID=$!
+          trap "kill $PF_PID 2>/dev/null || true" EXIT
+          sleep 3
+
+          curl -fsS http://127.0.0.1:18000/healthz
+          echo ""
+          curl -fsS http://127.0.0.1:18000/readyz | grep -q '"ready"'
+          curl -fsS http://127.0.0.1:18000/.well-known/agents.json | grep -q '"hello"'
+
+          RESP=$(curl -fsS -X POST http://127.0.0.1:18000/v1/agents/hello:invoke \
+            -H "Authorization: Bearer smoke-key" \
+            -H "Content-Type: application/json" \
+            -d '{"input":"hello from kind"}')
+          echo "$RESP"
+          echo "$RESP" | grep -q "hello from kind"
+
+          # Wait briefly for BatchSpanProcessor flush, then verify the collector received spans.
+          sleep 6
+          kubectl logs deployment/agentship-otel-collector | tee /tmp/otel.log
+          grep -q "Traces" /tmp/otel.log

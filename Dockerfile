@@ -9,11 +9,17 @@
 
 FROM python:3.13-slim AS base
 
+LABEL org.opencontainers.image.source="https://github.com/Agent-Ship/agent-ship" \
+      org.opencontainers.image.description="AgentShip self-hosted declarative agent runtime" \
+      org.opencontainers.image.licenses="Apache-2.0"
+
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PORT=8000 \
     AGENTSHIP_AGENTS_DIR=/app/agents \
-    AGENTSHIP_AUTH_PROVIDER=api_key
+    AGENTSHIP_AUTH_PROVIDER=api_key \
+    AGENTSHIP_DATA_DIR=/data \
+    AGENTSHIP_RUN_TASKS=1
 
 WORKDIR /app
 
@@ -48,14 +54,19 @@ RUN --mount=type=cache,target=/root/.cache/pip \
     && pip install \
         './packages/agentship-core[postgres]' \
         './packages/agentship-langgraph[postgres,mcp,autonomous]' \
-        ./packages/agentship-service \
+        './packages/agentship-service[serve]' \
         ./packages/agentship-cli \
         ./packages/agentship-observability
 
-# Run as a non-root user.
-RUN useradd --create-home --shell /bin/bash app && chown -R app:app /app
-USER app
+# Run as a fixed numeric non-root UID/GID (10001) so Kubernetes `runAsNonRoot: true`
+# validates the image without user-name lookup, and pre-create /data for kagent BYO state.
+RUN groupadd --gid 10001 app \
+    && useradd --uid 10001 --gid 10001 --create-home --shell /bin/bash app \
+    && mkdir -p /data \
+    && chown -R 10001:10001 /app /data
+USER 10001:10001
 
+VOLUME ["/data"]
 EXPOSE 8000
 
 HEALTHCHECK --interval=30s --timeout=10s --start-period=20s --retries=3 \

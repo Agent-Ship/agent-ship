@@ -1,0 +1,22 @@
+{{- if and .Values.worker.enabled .Values.keda.enabled }}
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: {{ include "agentship.fullname" . }}-worker
+  labels:
+    {{- include "agentship.labels" . | nindent 4 }}
+    app.kubernetes.io/component: worker
+spec:
+  scaleTargetRef:
+    name: {{ include "agentship.fullname" . }}-worker
+  pollingInterval: {{ .Values.keda.pollingInterval }}
+  cooldownPeriod: {{ .Values.keda.cooldownPeriod }}
+  minReplicaCount: {{ .Values.keda.minReplicaCount }}
+  maxReplicaCount: {{ .Values.keda.maxReplicaCount }}
+  triggers:
+    - type: prometheus
+      metadata:
+        serverAddress: {{ .Values.keda.prometheusAddress | quote }}
+        query: {{ .Values.keda.query | default (printf "sum(agentship_tasks_pending{namespace=\"%s\"})" .Release.Namespace) | quote }}
+        threshold: {{ .Values.keda.threshold | quote }}
+{{- end }}

@@ -15,6 +15,7 @@ from agentship.errors import CapabilityError
 from agentship_observability.config import ObservabilityConfig
 from agentship_observability.exporters import build_processor
 from agentship_observability.exporters import opik as opik_mod
+from agentship_observability.exporters import otlp as otlp_mod
 from agentship_observability.exporters import phoenix as phoenix_mod
 
 
@@ -102,6 +103,29 @@ def test_opik_cloud_sends_auth_and_workspace_headers(monkeypatch) -> None:
     assert _headers(exporter)["authorization"] == "opik-key"
     assert _headers(exporter)["comet-workspace"] == "my-workspace"
     assert _headers(exporter)["projectname"] == "agentship"
+
+
+def test_otlp_resolves_standard_otel_env_and_headers(monkeypatch) -> None:
+    """Generic OTLP exporter reads standard ``OTEL_EXPORTER_OTLP_*`` variables."""
+    for name in (
+        "OTEL_EXPORTER_OTLP_ENDPOINT",
+        "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT",
+        "OTEL_EXPORTER_OTLP_HEADERS",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    default = _exporter(build_processor("otlp", ObservabilityConfig()))
+    assert default._endpoint == otlp_mod.DEFAULT_ENDPOINT
+
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://otel-collector:4318/")
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_HEADERS", "x-tenant=acme, authorization=Bearer tok")
+    custom = _exporter(build_processor("otlp", ObservabilityConfig()))
+    assert custom._endpoint == "http://otel-collector:4318/v1/traces"
+    assert _headers(custom)["x-tenant"] == "acme"
+    assert _headers(custom)["authorization"] == "Bearer tok"
+
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "http://traces.internal:4318/custom")
+    explicit = _exporter(build_processor("otlp", ObservabilityConfig()))
+    assert explicit._endpoint == "http://traces.internal:4318/custom"
 
 
 def test_unknown_exporter_raises_capability_error() -> None:

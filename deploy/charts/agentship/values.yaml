@@ -1,0 +1,142 @@
+image:
+  repository: ghcr.io/agent-ship/agent-ship
+  tag: ""
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+nameOverride: ""
+fullnameOverride: ""
+
+replicaCount: 1
+
+# Separate background-task worker Deployment (AGENTSHIP_RUN_TASKS=1).
+# When enabled, the API Deployment sets AGENTSHIP_RUN_TASKS=0 so workers drain /v1/tasks.
+worker:
+  enabled: false
+  replicaCount: 1
+  resources: {}
+
+service:
+  type: ClusterIP
+  port: 8000
+  annotations: {}
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+
+auth:
+  # One of: api_key | forwarded | jwt | composite.
+  # Use `forwarded` behind agentgateway (see deploy/agentgateway/).
+  provider: api_key
+  # JSON array of {key, user, tenant, scopes} entries. Prefer existingSecret in production.
+  apiKeys: ""
+  existingSecret: ""
+  existingSecretKey: AGENTSHIP_API_KEYS
+  trustForwardedFrom: ""
+
+agents:
+  dir: /app/agents
+  # Allows durable specs to boot without Postgres in dev/smoke tests.
+  allowInMemoryDurability: true
+  # Optional map of filename -> YAML content mounted at agents.dir.
+  inlineSpecs: {}
+
+database:
+  # External Postgres DSN. Prefer existingSecret or CloudNativePG in production.
+  url: ""
+  existingSecret: ""
+  existingSecretKey: uri
+
+# CloudNativePG Cluster (requires CNPG operator); wires `<fullname>-pg-app` (`uri`) automatically.
+cnpg:
+  enabled: false
+  instances: 1
+  imageName: ghcr.io/cloudnative-pg/postgresql:16
+  database: agentship
+  owner: agentship
+  storage:
+    size: 10Gi
+    storageClass: ""
+  resources: {}
+
+# Runs `agentship db upgrade --allow-migrations` as a Helm hook Job whenever Postgres is configured.
+migrations:
+  enabled: true
+  hook: "post-install,pre-upgrade"
+  backoffLimit: 10
+
+# In-cluster OpenTelemetry Collector (CNCF). When enabled, API and worker pods automatically
+# ship OTLP/HTTP traces to http://<fullname>-otel-collector:4318 via AGENTSHIP_OTEL_EXPORTERS=otlp.
+otelCollector:
+  enabled: false
+  image: otel/opentelemetry-collector-contrib:0.114.0
+  # Optional external OTLP endpoint (used instead of deploying the in-cluster collector).
+  endpoint: ""
+  # Optional upstream OTLP/HTTP endpoint for the in-cluster collector to forward traces to.
+  upstreamEndpoint: ""
+  resources: {}
+
+# Prometheus Operator ServiceMonitor for scraping /metrics.
+metrics:
+  serviceMonitor:
+    enabled: false
+    interval: 15s
+    additionalLabels: {}
+
+# Optional kagent BYO (Bring Your Own Agent) CR (requires kagent controller).
+# Exposes AgentShip's A2A endpoint, /readyz probe, and /data state volume to kagent.
+kagent:
+  enabled: false
+  description: "AgentShip self-hosted declarative agent runtime"
+
+# CNCF KEDA ScaledObject to autoscale background-task workers from zero on queued tasks
+# (requires worker.enabled=true, KEDA operator, and Prometheus scraping /metrics).
+keda:
+  enabled: false
+  minReplicaCount: 0
+  maxReplicaCount: 10
+  pollingInterval: 15
+  cooldownPeriod: 60
+  threshold: "1"
+  prometheusAddress: http://prometheus-operated.monitoring.svc:9090
+  query: ""
+
+env: []
+envFrom: []
+
+probes:
+  livenessPath: /healthz
+  readinessPath: /readyz
+  initialDelaySeconds: 10
+  periodSeconds: 15
+  timeoutSeconds: 5
+  failureThreshold: 3
+
+# Persistent volume mounted at /data (AGENTSHIP_DATA_DIR, kagent BYO state contract).
+# When disabled, an emptyDir is mounted so readOnlyRootFilesystem stays enabled.
+persistence:
+  enabled: false
+  size: 1Gi
+  storageClass: ""
+  accessMode: ReadWriteOnce
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 10001
+  runAsGroup: 10001
+  fsGroup: 10001
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop:
+      - ALL
+
+resources: {}
+podAnnotations: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}
