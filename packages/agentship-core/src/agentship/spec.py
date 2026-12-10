@@ -152,9 +152,7 @@ ISOLATION_LEVELS: tuple[str, ...] = get_args(IsolationLevel)
 class SandboxSpec(BaseModel):
     """The ``sandbox:`` block: where the agent's generated code runs, never its own process.
 
-    ``runner`` is any plugin in the ``agentship.sandbox_runners`` group; ``isolation`` is the
-    weakest level the agent accepts, and a runner that provides less fails the build.
-    """
+    ``runner`` is any ``agentship.sandbox_runners`` plugin; weaker isolation fails the build."""
 
     model_config = ConfigDict(extra="forbid")
 

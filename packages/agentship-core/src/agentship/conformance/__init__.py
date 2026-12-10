@@ -133,8 +133,7 @@ async def _prove_multi_agent(agent: RunnableAgent | None) -> None:
 async def _prove_sandbox(agent: RunnableAgent | None) -> None:
     """Positive cell for ``sandbox``: the block binds ``run_python`` and the code really runs.
 
-    Uses the offline ``subprocess`` runner; runner guarantees are the runner kit's job.
-    """
+    Uses the offline ``subprocess`` runner; runner guarantees are the runner kit's job."""
     from ..sandbox import sandbox_tools
 
     assert agent is not None and agent.spec.sandbox is not None

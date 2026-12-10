@@ -1,7 +1,6 @@
 """LangGraph binds a ``sandbox:`` block's tools: model-written code runs out of process.
 
-Offline via the ``subprocess`` runner. In a team only the members that declare a sandbox get one.
-"""
+Offline via the ``subprocess`` runner. In a team only the members that declare a sandbox get one."""
 
 from __future__ import annotations
 

@@ -1,7 +1,6 @@
 """The kit every runner must pass: honest isolation, network off, timeout, no host secrets.
 
-``await verify_runner(spec)`` runs every check against the runner ``spec`` names.
-"""
+``await verify_runner(spec)`` runs every check against the runner ``spec`` names."""
 
 from __future__ import annotations
 

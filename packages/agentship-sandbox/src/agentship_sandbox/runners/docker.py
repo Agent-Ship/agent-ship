@@ -1,7 +1,6 @@
 """``docker``: a fresh, locked-down ``docker run --rm`` per call, under gVisor by default.
 
-Drives the Docker CLI, so there is no SDK dependency and ``binary: podman`` works too.
-"""
+Drives the Docker CLI (no SDK dependency), so ``options.binary: podman`` works too."""
 
 from __future__ import annotations
 
