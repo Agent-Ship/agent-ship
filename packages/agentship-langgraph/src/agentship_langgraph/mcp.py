@@ -192,11 +192,7 @@ async def fetch_mcp_ui_resource(
     *,
     tool_name: str,
 ) -> dict[str, Any] | None:
-    """Fetch a ``ui://`` MCP App resource from ``server_spec`` and return its wire dict.
-
-    Returns ``None`` on any protocol or validation failure so a broken UI resource never breaks
-    the underlying tool call.
-    """
+    """Fetch a ``ui://`` MCP App resource and return its wire dict, or ``None`` on failure."""
     from agentship.mcp_apps import MCP_APP_MIME_TYPE, MCPAppResource
 
     try:

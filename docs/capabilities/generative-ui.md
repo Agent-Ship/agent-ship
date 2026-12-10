@@ -66,6 +66,3 @@ external CDN or build step:
   binding, live input state, `Button` action dispatch, and strict HTML escaping.
 - **MCP Apps**: `<iframe sandbox="allow-scripts" referrerpolicy="no-referrer" srcdoc="...">`
   (without `allow-same-origin`) with an injected `Content-Security-Policy` honoring `_meta.ui.csp`.
-
-See [ADR 0013](../decisions/0013-generative-ui-a2ui-and-mcp-apps.md) for the architectural
-rationale.

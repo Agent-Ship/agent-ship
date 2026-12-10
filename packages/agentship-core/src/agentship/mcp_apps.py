@@ -1,11 +1,4 @@
-"""MCP Apps (SEP-1865) ``ui://`` resource models and per-turn output channel.
-
-MCP servers implementing the ``io.modelcontextprotocol/ui`` extension link tools to interactive
-HTML views via ``_meta.ui.resourceUri`` (a ``ui://`` URI whose resource returns MIME type
-``text/html;profile=mcp-app``). AgentShip fetches those resources out-of-band and delivers them
-on ``Result.mcp_apps`` / ``Event(type="mcp_app")`` so Studio and host apps render them inside
-sandboxed iframes without polluting the model's prose reply.
-"""
+"""MCP Apps (SEP-1865) ``ui://`` resource models and out-of-band per-turn output channel."""
 
 from __future__ import annotations
 

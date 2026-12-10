@@ -1,9 +1,4 @@
-"""A2UI 1.0 message models and per-turn output channel.
-
-A2UI 1.0 (https://a2ui.org/specification/v1.0-a2ui/) lets an agent emit structured UI
-surfaces (forms, charts, plans) out-of-band from its prose reply, so UI-capable clients
-render interactive surfaces while plain-text channels still receive readable text.
-"""
+"""A2UI 1.0 message models and out-of-band per-turn output channel."""
 
 from __future__ import annotations
 

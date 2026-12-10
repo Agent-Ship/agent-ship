@@ -32,12 +32,7 @@ def message_text(params: dict[str, Any]) -> str:
 
 
 def result_message(output: Any, a2ui: list[dict[str, Any]] | None = None) -> dict[str, Any]:
-    """Shape an engine result's ``output`` (and optional A2UI messages) into an A2A ``Message``.
-
-    ``message/send`` returns a Message when the turn completes synchronously; the output is
-    rendered as a text part and any A2UI 1.0 envelopes ride as ``DataPart`` items with
-    ``metadata.mimeType = "application/a2ui+json"``.
-    """
+    """Shape an engine result and optional A2UI 1.0 envelopes into an A2A ``Message`` dict."""
     text = output if isinstance(output, str) else ("" if output is None else str(output))
     if a2ui:
         return Message.agent_with_a2ui(text, a2ui).model_dump(by_alias=True, exclude_none=True)
@@ -53,13 +48,7 @@ def status_update(
     a2ui: dict[str, Any] | None = None,
     final: bool = False,
 ) -> dict[str, Any]:
-    """Build an A2A ``TaskStatusUpdate`` result for one streamed step.
-
-    ``task_id`` identifies this task and ``context_id`` the conversation it belongs to — the A2A
-    spec requires both on every status update. ``state`` is the A2A task state (``working`` while
-    tokens flow, ``completed``/``failed`` at the end); ``text`` carries incremental agent text,
-    ``a2ui`` carries an A2UI 1.0 envelope as a ``DataPart``, and ``final`` marks the last frame.
-    """
+    """Build an A2A ``TaskStatusUpdate`` dict for one streamed text or A2UI step."""
     update: dict[str, Any] = {
         "kind": "status-update",
         "taskId": task_id,

@@ -1,6 +1,6 @@
 ### Added
-- **Generative UI documentation, ADR 0013, and example.** Added `docs/capabilities/generative-ui.md`,
-  `docs/decisions/0013-generative-ui-a2ui-and-mcp-apps.md`, and `examples/generative-ui.yaml`.
+- **Generative UI documentation and example.** Added `docs/capabilities/generative-ui.md`
+  and `examples/generative-ui.yaml`.
 - **MCP Apps (`ui://`) resource passthrough and Studio sandboxed iframe.** Tools advertising
   `_meta.ui.resourceUri` (`text/html;profile=mcp-app`) now have their `ui://` HTML resources
   fetched out-of-band, carried on `Result.mcp_apps` / `InvokeResponse.mcp_apps` and streamed

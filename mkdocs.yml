@@ -117,7 +117,6 @@ nav:
       - "0005 — Lockstep versioning, tag-triggered releases": decisions/0005-lockstep-versioning-and-tag-triggered-releases.md
       - "0006 — Voice cascade behind one tiny seam": decisions/0006-voice-cascade-behind-one-tiny-seam.md
       - "0008 — Image generation behind a port and a sink": decisions/0008-image-generation-behind-a-port-and-a-sink.md
-      - "0013 — Generative UI via A2UI 1.0 and MCP Apps": decisions/0013-generative-ui-a2ui-and-mcp-apps.md
   - Releasing: RELEASING.md
   - Changelog: CHANGELOG.md
 
