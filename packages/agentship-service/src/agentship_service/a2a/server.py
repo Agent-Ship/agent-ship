@@ -44,7 +44,7 @@ async def handle_rpc(agent: RunnableAgent, caller: Caller, req: JsonRpcRequest) 
     if req.method == "message/send":
         text = message_text(req.params)
         result = await agent.run(text, caller=caller, session_id=uuid.uuid4().hex)
-        return JsonRpcResponse.ok(req.id, result_message(result.output))
+        return JsonRpcResponse.ok(req.id, result_message(result.output, a2ui=result.a2ui))
     if req.method in _DEFERRED_TASK_METHODS:
         return JsonRpcResponse.fail(
             req.id, _METHOD_NOT_FOUND, f"method {req.method!r} is not implemented yet (P11 tasks)"
@@ -68,6 +68,12 @@ async def stream_rpc(
     text = message_text(req.params)
     try:
         async for event in agent.stream(text, caller=caller, session_id=task_id):
+            if frame_type(event.type) == "a2ui":
+                yield _sse(
+                    req.id,
+                    status_update(task_id, context_id, state="working", a2ui=frame_data(event)),
+                )
+                continue
             chunk = _event_text(event)
             if chunk:
                 yield _sse(req.id, status_update(task_id, context_id, state="working", text=chunk))
