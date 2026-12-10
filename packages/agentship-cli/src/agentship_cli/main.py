@@ -1176,6 +1176,49 @@ def _apply_migrations(migrations: list[Migration], database_url: str | None) -> 
     click.echo(f"applied {len(migrations)} migrations (0 pending)")
 
 
+@db.command()
+@click.option(
+    "--older-than",
+    "older_than",
+    type=click.FloatRange(min=0, min_open=True),
+    required=True,
+    help="Days since a task finished (or a ledger row settled) before it is deleted.",
+)
+@click.option(
+    "--database-url",
+    "database_url",
+    default=None,
+    help="Database DSN to prune (falls back to $AGENTSHIP_DATABASE_URL / $DATABASE_URL).",
+)
+@click.option(
+    "--allow-delete",
+    is_flag=True,
+    help="Actually delete. Without this flag the command only counts what would go.",
+)
+def prune(older_than: float, database_url: str | None, allow_delete: bool) -> None:
+    """Delete finished tasks older than ``--older-than`` days, their checkpoints, old ledger rows.
+
+    Resumable tasks and ``pending`` ledger rows are kept. Count-only unless ``--allow-delete``.
+    """
+    from agentship_service.tasks.retention import prune as prune_database
+
+    resolved = _resolve_database_url(database_url)
+    if resolved is None:
+        click.echo(
+            f"Error: no database URL — pass --database-url or set {DATABASE_URL_ENV_VARS[0]}",
+            err=True,
+        )
+        sys.exit(1)
+    pruned = asyncio.run(prune_database(resolved, older_than, apply=allow_delete))
+    verb = "deleted" if allow_delete else "would delete"
+    click.echo(
+        f"{verb} {pruned.tasks} task(s), the checkpoints of {pruned.sessions} session(s) "
+        f"and {pruned.ledger_rows} ledger row(s)"
+    )
+    if not allow_delete:
+        click.echo("Count-only — pass --allow-delete to delete.")
+
+
 @main.group()
 def voice() -> None:
     """Run an agent over live audio.

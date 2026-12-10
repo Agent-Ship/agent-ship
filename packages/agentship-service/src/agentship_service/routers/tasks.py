@@ -1,53 +1,28 @@
-"""The durable-task skeleton: enqueue, inspect, list, and cancel — tenant-scoped.
+"""``/v1/tasks``: start a background run, watch it, stop it, resume it or cancel it.
 
-This is the ``/v1/tasks`` surface (the full executor lands in P11). It exists now to fix
-the tenant-isolation contract at a *store*: every task is stamped with the creating
-caller's tenant, and every read/mutate runs ``guard_tenant`` so one tenant can neither see
-nor cancel another's task — a cross-tenant read is hidden as 404, a cross-tenant write is a
-403. The backing store is an in-memory dict on the app; it does not execute the task yet.
+Every task is tenant-scoped: another tenant's task is a 404 on a read and a 403 on a write.
 """
 
 from __future__ import annotations
 
-import uuid
+import asyncio
 
 from agentship.auth import authorize
 from agentship.context import Caller
+from agentship.errors import CapabilityError
 from agentship.tenancy import current_tenant_id, guard_tenant
-from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from sse_starlette.sse import EventSourceResponse
 
 from ..middleware import get_caller
-from ..models.v1 import TaskCreateRequest, TaskRef
+from ..models.v1 import TaskCreateRequest, TaskRef, TaskResumeRequest
+from ..tasks import RESUMABLE, TERMINAL, TaskRecord, TaskStore, TaskWorker
+from ._common import get_agents, resolve_agent
 
 router = APIRouter(prefix="/v1/tasks", tags=["tasks"])
 
-
-class TaskStore:
-    """An in-memory task store that stamps each task with its owning tenant.
-
-    Every entry records the tenant that created it; lookups return the owner so the route
-    can run :func:`guard_tenant` before exposing or mutating a task. Replaced by the durable
-    executor in P11 — the tenant-isolation contract it enforces does not change.
-    """
-
-    def __init__(self) -> None:
-        """Start empty."""
-        self._by_id: dict[str, tuple[str, TaskRef]] = {}
-
-    def create(self, tenant_id: str, ref: TaskRef) -> None:
-        """Store ``ref`` owned by ``tenant_id``."""
-        self._by_id[ref.id] = (tenant_id, ref)
-
-    def owner_and_ref(self, task_id: str) -> tuple[str, TaskRef]:
-        """Return ``(owner_tenant_id, ref)`` for a task, or raise 404 if unknown."""
-        entry = self._by_id.get(task_id)
-        if entry is None:
-            raise HTTPException(status_code=404, detail=f"no task {task_id!r}")
-        return entry
-
-    def for_tenant(self, tenant_id: str) -> list[TaskRef]:
-        """List the tasks owned by ``tenant_id`` (insertion order)."""
-        return [ref for owner, ref in self._by_id.values() if owner == tenant_id]
+#: Where a task rests until someone acts on it; an event stream ends once one is reached.
+SETTLED = TERMINAL | RESUMABLE
 
 
 def get_tasks(request: Request) -> TaskStore:
@@ -55,39 +30,65 @@ def get_tasks(request: Request) -> TaskStore:
     return request.app.state.tasks
 
 
-def _guarded_ref(store: TaskStore, task_id: str) -> TaskRef:
-    """Return a task only if the current tenant owns it, else raise a tenant violation.
+def _worker(request: Request) -> TaskWorker | None:
+    """The in-process worker, when the app runs one (its lifespan started it)."""
+    return getattr(request.app.state, "task_worker", None)
 
-    ``guard_tenant`` turns a cross-tenant read into 404 (a tenant cannot even learn the
-    task exists) and a cross-tenant write into 403, per the error model.
-    """
-    owner, ref = store.owner_and_ref(task_id)
-    guard_tenant(owner)
-    return ref
+
+def task_ref(record: TaskRecord) -> TaskRef:
+    """The wire view of a task row — never its owner's identity or scopes."""
+    return TaskRef(
+        id=record.id,
+        status=record.status,
+        agent=record.agent,
+        session_id=record.session_id,
+        resume_token=record.resume_token,
+        result=record.result,
+        interrupt=record.interrupt,
+        error=record.error,
+        attempts=record.attempts,
+        created_at=record.created_at,
+        updated_at=record.updated_at,
+    )
+
+
+async def _guarded(store: TaskStore, task_id: str) -> TaskRecord:
+    """Return a task only if the current tenant owns it (404 if unknown, tenant rules otherwise)."""
+    record = await store.get(task_id)
+    if record is None:
+        raise HTTPException(status_code=404, detail=f"no task {task_id!r}")
+    guard_tenant(record.tenant_id)
+    return record
+
+
+def _settled(request: Request, record: TaskRecord) -> None:
+    """Hand a task this request settled (a pending stop or cancel) to the app's webhook, if any."""
+    webhook = getattr(request.app.state, "task_webhook", None)
+    if webhook is not None and record.status in SETTLED:
+        webhook.notify(record)
+
+
+def _conflict(record: TaskRecord, verb: str) -> HTTPException:
+    return HTTPException(
+        status_code=409, detail=f"task {record.id!r} is {record.status}; it cannot be {verb}"
+    )
 
 
 @router.post("", response_model=TaskRef, status_code=status.HTTP_202_ACCEPTED)
 async def create_task(
     body: TaskCreateRequest,
-    response: Response,
+    request: Request,
     caller: Caller = Depends(get_caller),
     store: TaskStore = Depends(get_tasks),
 ) -> TaskRef:
-    """Enqueue a task for the caller's tenant and return its handle (202 Accepted).
-
-    Requires ``agent:{agent}:invoke`` on the target agent — enqueuing a run is an
-    invocation. The task is owned by the caller's bound tenant; no client-supplied tenant
-    can widen that. Execution is deferred to the P11 executor, so it starts as ``pending``.
-    """
+    """Enqueue a run as the caller (needs ``agent:{agent}:invoke``); 202 with its handle."""
     authorize(caller, agent=body.agent, verb="invoke")
-    ref = TaskRef(
-        id=uuid.uuid4().hex,
-        status="pending",
-        agent=body.agent,
-        session_id=body.session_id,
-    )
-    store.create(current_tenant_id(), ref)
-    return ref
+    record = TaskRecord.new(caller, body.agent, body.input, body.session_id)
+    record.tenant_id = current_tenant_id()
+    await store.create(record)
+    if (worker := _worker(request)) is not None:
+        worker.wake()
+    return task_ref(record)
 
 
 @router.get("", response_model=list[TaskRef])
@@ -96,7 +97,39 @@ async def list_tasks(
     store: TaskStore = Depends(get_tasks),
 ) -> list[TaskRef]:
     """List the tasks owned by the caller's tenant (never another tenant's)."""
-    return store.for_tenant(current_tenant_id())
+    return [task_ref(r) for r in await store.for_tenant(current_tenant_id())]
+
+
+@router.get("/{task_id}:events")
+async def task_events(
+    task_id: str,
+    request: Request,
+    _caller: Caller = Depends(get_caller),
+    store: TaskStore = Depends(get_tasks),
+) -> EventSourceResponse:
+    """Stream ``status`` SSE events, one per visible change, until the task settles.
+
+    Polls the shared store, so it works across replicas; must stay declared before ``/{task_id}``.
+    """
+    record = await _guarded(store, task_id)
+    interval: float = getattr(request.app.state, "task_event_interval", 0.5)
+
+    async def frames():
+        """Yield one ``status`` event per visible change; stop once the task settles."""
+        current: TaskRecord | None = record
+        last: dict | None = None
+        while current is not None:
+            ref = task_ref(current)
+            seen = ref.model_dump(exclude={"updated_at"})
+            if seen != last:
+                last = seen
+                yield {"event": "status", "data": ref.model_dump_json()}
+            if current.status in SETTLED:
+                return
+            await asyncio.sleep(interval)
+            current = await store.get(task_id)
+
+    return EventSourceResponse(frames())
 
 
 @router.get("/{task_id}", response_model=TaskRef)
@@ -106,16 +139,79 @@ async def get_task(
     store: TaskStore = Depends(get_tasks),
 ) -> TaskRef:
     """Return one task the caller's tenant owns (404 if unknown or owned by another tenant)."""
-    return _guarded_ref(store, task_id)
+    return task_ref(await _guarded(store, task_id))
+
+
+@router.post("/{task_id}:stop", response_model=TaskRef)
+async def stop_task(
+    task_id: str,
+    request: Request,
+    grace: float | None = Query(
+        default=None,
+        ge=0,
+        description="Seconds to wait for a step boundary before force-stopping mid-step.",
+    ),
+    caller: Caller = Depends(get_caller),
+    store: TaskStore = Depends(get_tasks),
+) -> TaskRef:
+    """Stop after the current step; with ``?grace=N``, cut that step off after N seconds.
+
+    A pending task stops at once; 409 if the task already ended.
+    """
+    record = await _guarded(store, task_id)
+    authorize(caller, agent=record.agent, verb="invoke")
+    updated = await store.request_stop(task_id, grace=grace)
+    if updated is None:
+        raise _conflict(record, "stopped")
+    if (worker := _worker(request)) is not None:
+        worker.notify_stop(task_id, grace=grace)
+    _settled(request, updated)
+    return task_ref(updated)
+
+
+@router.post("/{task_id}:resume", response_model=TaskRef, status_code=status.HTTP_202_ACCEPTED)
+async def resume_task(
+    task_id: str,
+    request: Request,
+    body: TaskResumeRequest | None = None,
+    caller: Caller = Depends(get_caller),
+    store: TaskStore = Depends(get_tasks),
+) -> TaskRef:
+    """Queue a stopped, paused or failed task to continue from its checkpoint (202).
+
+    Non-durable agents have no checkpoint, so they get a 400 rather than a restart.
+    """
+    record = await _guarded(store, task_id)
+    authorize(caller, agent=record.agent, verb="invoke")
+    agent = resolve_agent(get_agents(request), record.agent)
+    if agent.spec.durability == "none":
+        raise CapabilityError(
+            f"agent {record.agent!r} does not declare `durability: checkpoint`, so its tasks "
+            f"cannot be resumed"
+        )
+    updated = await store.request_resume(task_id, body.resume_value if body else None)
+    if updated is None:
+        raise _conflict(record, "resumed")
+    if (worker := _worker(request)) is not None:
+        worker.wake()
+    return task_ref(updated)
 
 
 @router.post("/{task_id}:cancel", response_model=TaskRef)
 async def cancel_task(
     task_id: str,
+    request: Request,
     _caller: Caller = Depends(get_caller),
     store: TaskStore = Depends(get_tasks),
 ) -> TaskRef:
-    """Cancel a task the caller's tenant owns (403 if it belongs to another tenant)."""
-    ref = _guarded_ref(store, task_id)
-    ref.status = "cancelled"
-    return ref
+    """Cancel a task for good: a running one drains like ``:stop`` but ends ``cancelled``."""
+    record = await _guarded(store, task_id)
+    if record.status in TERMINAL:
+        raise _conflict(record, "cancelled")
+    updated = await store.request_stop(task_id, cancel=True) or await store.cancel_idle(task_id)
+    if updated is None:
+        raise _conflict(record, "cancelled")
+    if updated.status == "stopping" and (worker := _worker(request)) is not None:
+        worker.notify_stop(task_id)
+    _settled(request, updated)
+    return task_ref(updated)

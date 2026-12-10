@@ -106,6 +106,7 @@ nav:
       - Service & security: capabilities/service-and-security.md
       - Voice: capabilities/voice.md
       - Durable resume: capabilities/durable-resume.md
+      - Long-running agents: capabilities/long-running-agents.md
       - Agent gateway / A2A: capabilities/agent-gateway-a2a.md
       - Verify & conformance: capabilities/verify-and-conformance.md
   - Decisions:

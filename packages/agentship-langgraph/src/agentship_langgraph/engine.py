@@ -22,11 +22,12 @@ from __future__ import annotations
 import logging
 import os
 from collections.abc import AsyncIterator
-from typing import TYPE_CHECKING, Annotated, Any, ClassVar
+from typing import TYPE_CHECKING, Annotated, Any, ClassVar, TypedDict
 
 from agentship.engines.base import Engine, EngineCapabilities, Event, Result, ResumeToken
-from agentship.errors import CapabilityError, ResumeError
+from agentship.errors import CapabilityError, ResumeError, RunStopped
 from agentship.observability import NoOpObserver, get_observer, tracing_callback_installed
+from agentship.stop import current_stop
 from agentship.thread_lock import resolve_thread_lock
 from langchain_core.messages import (
     AIMessage,
@@ -35,11 +36,12 @@ from langchain_core.messages import (
     SystemMessage,
     ToolMessage,
 )
+from langgraph.errors import GraphDrained
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.message import add_messages
 from langgraph.graph.state import CompiledStateGraph
+from langgraph.runtime import RunControl
 from langgraph.types import Command
-from typing_extensions import TypedDict
 
 from . import models
 from .agent import LangGraphAgent
@@ -157,6 +159,16 @@ _CHECKPOINT_FLUSH_MODE = "sync"
 #: the "updates" stream. Named once because the two paths read it for different reasons and a
 #: typo in either silently turns a paused run into a finished-looking one.
 _INTERRUPT_KEY = "__interrupt__"
+
+
+def _drain_control() -> RunControl | None:
+    """A LangGraph ``RunControl`` drained when :data:`current_stop` fires; ``None`` if unset."""
+    signal = current_stop.get()
+    if signal is None:
+        return None
+    control = RunControl()
+    signal.subscribe(control.request_drain)
+    return control
 
 
 class _AgentState(TypedDict):
@@ -647,7 +659,21 @@ class LangGraphEngine(Engine):
         """
         cfg = self._thread_config(thread_id, mcp_servers)
         try:
-            state = await graph.ainvoke(invoke_input, config=cfg, durability=_CHECKPOINT_FLUSH_MODE)
+            state = await graph.ainvoke(
+                invoke_input,
+                config=cfg,
+                durability=_CHECKPOINT_FLUSH_MODE,
+                control=_drain_control(),
+            )
+        except GraphDrained as exc:
+            # A requested stop, honoured at a superstep boundary: everything that finished is in
+            # the checkpoint, so this is a pause the caller resumes by session, not a failure.
+            reason = getattr(exc, "reason", None)
+            raise RunStopped(
+                f"run stopped at a step boundary ({reason or 'stop'}) — resume the session "
+                f"to continue from its last checkpoint",
+                reason=reason,
+            ) from exc
         except Exception as exc:
             if models.is_provider_error(exc):
                 raise models.map_model_error(model_id, exc) from exc
