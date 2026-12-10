@@ -254,13 +254,8 @@ class _CompiledAgent:
     def initial_messages(
         self, text: str, *, resuming: bool = False, memory_context: str | None = None
     ) -> list:
-        """Build the seed messages for one turn: system prompt once, recalled memory, user input.
-
-        ``resuming`` means this thread already holds a conversation, so the system prompt is
-        already in it. Re-seeding it every turn appended a fresh copy each time — twelve turns
-        stored twelve identical system messages — which grows the context the model must read,
-        costs tokens on every subsequent turn, and repeats an instruction the model has already
-        been given. The message channel accumulates now; it did not when this was written.
+        """Build turn seed messages: system prompt once (skipped when ``resuming``),
+        optional recalled memory, and the user input.
         """
         messages: list = []
         if self.system_prompt and not resuming:
