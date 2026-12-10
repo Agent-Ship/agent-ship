@@ -55,6 +55,10 @@ observability = [
 voice = [
     "agentship-voice==0.0.4",
 ]
+# Image generation through LiteLLM for the `generate_image` tool (`agentship.media`).
+images = [
+    "agentship-core[images]==0.0.4",
+]
 
 # Everything real above, aggregated. Grows as the placeholders gain deps.
 all = [
@@ -63,6 +67,7 @@ all = [
     "agentship-service==0.0.4",
     "agentship-observability==0.0.4",
     "agentship-voice==0.0.4",
+    "agentship-core[images]==0.0.4",
 ]
 
 # Meta-package: no modules of its own, just dependencies.
