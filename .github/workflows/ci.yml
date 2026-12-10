@@ -63,6 +63,7 @@ jobs:
             -e 'packages/agentship-langgraph[autonomous,mcp,postgres]' \
             -e 'packages/agentship-service[serve,a2a]' \
             -e 'packages/agentship-observability[phoenix]' \
+            -e packages/agentship-sandbox \
             -e packages/agentship-cli \
             -e packages/agentship-sdk \
             -e 'packages/agentship-voice[all]'
@@ -111,7 +112,7 @@ jobs:
         run: |
           for pkg in agentship-core agentship-langgraph agentship-service \
                      agentship-observability agentship-cli agentship-sdk \
-                     agentship-voice; do
+                     agentship-voice agentship-sandbox; do
             python -m build --outdir dist "packages/$pkg"
           done
           ls -l dist
@@ -139,6 +140,7 @@ jobs:
             "$(resolve agentship_langgraph)[autonomous,mcp,postgres]" \
             "$(resolve agentship_service)[serve,a2a]" \
             "$(resolve agentship_observability)[phoenix]" \
+            "$(resolve agentship_sandbox)" \
             "$(resolve agentship_cli)" \
             "$(resolve agentship_sdk)" \
             "$(resolve agentship_voice)[all]"
@@ -183,6 +185,7 @@ jobs:
           # third-party dependencies still resolve normally from the index.
           /tmp/starter/bin/pip install \
             "$(resolve agentship_core)" \
+            "$(resolve agentship_sandbox)" \
             "$(resolve agentship_langgraph)" \
             "$(resolve agentship_service)" \
             "$(resolve agentship_cli)" \

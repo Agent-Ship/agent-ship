@@ -131,25 +131,20 @@ async def _prove_multi_agent(agent: RunnableAgent | None) -> None:
 
 
 async def _prove_sandbox(agent: RunnableAgent | None) -> None:
-    """Positive cell for ``sandbox``: the block binds ``run_python``, and code really runs.
+    """Positive cell for ``sandbox``: the block binds ``run_python`` and the code really runs.
 
-    The request spec uses the ``subprocess`` backend so the cell stays offline and needs no
-    Docker; the isolation guarantees of the ``docker``/gVisor backend are proven in the core
-    sandbox suite. Here: the engine bound the sandbox's tool (not silently dropped) and the
-    sandbox it built executes code out of process and returns its output.
+    Uses the offline ``subprocess`` runner; runner guarantees are the runner kit's job.
     """
-    from ..sandbox import build_sandbox
+    from ..sandbox import sandbox_tools
 
     assert agent is not None and agent.spec.sandbox is not None
     bound = getattr(agent.compiled, "bound_tools", None) or []
     assert "run_python" in bound, (
-        f"engine {agent.spec.engine!r} declares sandbox but did not bind run_python — bind the "
-        f"sandbox tools or set sandbox back to False"
+        f"engine {agent.spec.engine!r} declares sandbox but bound no run_python"
     )
-    result = await build_sandbox(agent.spec.sandbox, agent=agent.spec.name).run_python(
-        "print(6 * 7)"
-    )
-    assert result.exit_code == 0 and result.stdout.strip() == "42", result.render()
+    tools = {tool.name: tool for tool in sandbox_tools(agent.spec.sandbox, agent=agent.spec.name)}
+    output = await tools["run_python"].run(code="print(6 * 7)")
+    assert "exit code 0" in output and "42" in output, output
 
 
 async def _prove_tool_calling(agent: RunnableAgent | None) -> None:
@@ -288,7 +283,7 @@ CAPABILITIES: tuple[Capability, ...] = (
             name="cell",
             engine=engine,
             model="x",
-            sandbox=SandboxSpec(backend="subprocess", isolation="process"),
+            sandbox=SandboxSpec(runner="subprocess", isolation="process", network="bridge"),
         ),
         prove=_prove_sandbox,
     ),

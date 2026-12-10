@@ -1,0 +1,22 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "agentship-sandbox"
+version = "0.0.4"
+description = "AgentShip sandboxes — run an agent's generated code outside its process: the runner contract, the isolation check, the run_python/run_shell tools, a conformance kit, and the subprocess and Docker/gVisor runners."
+readme = "README.md"
+requires-python = ">=3.13"
+license = "Apache-2.0"
+dependencies = [
+    "agentship-core==0.0.4",
+]
+
+# Runners are plugins: E2B, OpenSandbox or Kubernetes agent-sandbox register here with no core edit.
+[project.entry-points."agentship.sandbox_runners"]
+subprocess = "agentship_sandbox.runners.subprocess:SubprocessRunner"
+docker = "agentship_sandbox.runners.docker:DockerRunner"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/agentship_sandbox"]

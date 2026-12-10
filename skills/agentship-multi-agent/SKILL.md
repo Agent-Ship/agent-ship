@@ -49,13 +49,14 @@ sandbox:
 
 Rules:
 - Keep `isolation: gvisor` (the default). Lower it to `container` only on a host without gVisor,
-  and say so in the PR. Use `backend: subprocess` + `isolation: process` **only in tests**.
+  and say so in the PR. Use `runner: subprocess` + `isolation: process` + `network: bridge`
+  **only in tests**.
 - Keep `network: none` unless the task truly needs egress; if it does, also set
   `confirm_writes: true` on that member.
 - Each call starts from a fresh filesystem: tell the model in its prompt to do the whole job in
   one program.
 - If the host lacks gVisor: `sudo runsc install && sudo systemctl restart docker`. If Docker Hub
-  rate-limits, use `image: mirror.gcr.io/library/python:3.13-slim`.
+  rate-limits, set `options: {image: mirror.gcr.io/library/python:3.13-slim}`.
 
 ## 3. Verify before you hand it back
 
@@ -64,7 +65,7 @@ agentship verify --agents-dir <dir-with-the-yaml>    # spec + capability gates, 
 agentship run <dir>/team.yaml --input "..."           # needs the model's API key
 ```
 
-For a test, patch the model and use the subprocess backend so it runs anywhere:
+For a test, patch the model and use the subprocess runner so it runs anywhere:
 
 ```python
 import agentship_langgraph.models as models_module
@@ -75,7 +76,7 @@ spec = AgentSpec(
     name="analyst",
     engine="langgraph",
     model="x",
-    sandbox=SandboxSpec(backend="subprocess", isolation="process"),
+    sandbox=SandboxSpec(runner="subprocess", isolation="process", network="bridge"),
 )
 monkeypatch.setattr(models_module, "resolve_model", lambda *a, **k: scripted_model)
 compiled = LangGraphEngine().build(spec)
@@ -84,9 +85,10 @@ assert "run_python" in compiled.bound_tools
 
 ## 4. Don't
 
-- Don't claim an isolation level the backend does not provide, or catch the `CapabilityError`
+- Don't claim an isolation level the runner does not provide, or catch the `CapabilityError`
   that says so.
 - Don't share one sandbox across members, and don't sandbox the supervisor.
-- Don't add hosted sandbox SDKs (E2B, Modal, AgentCore): the platform is self-hosted.
+- Don't call a sandbox SDK from agent code. A new runner is an `agentship.sandbox_runners`
+  plugin that passes `agentship_sandbox.conformance.verify_runner`.
 - Experiments and evals over team variants are not built yet. Don't fake them with ad-hoc
   scripts in the repo; open or link the tracking issue instead.

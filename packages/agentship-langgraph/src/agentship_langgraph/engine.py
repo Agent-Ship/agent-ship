@@ -420,8 +420,8 @@ class LangGraphEngine(Engine):
         ``spec.allowed_tools`` is set, the combined list is filtered to those names (the guard
         against many MCP servers flooding the model with tools).
 
-        A ``spec.sandbox`` block adds ``run_python`` / ``run_shell`` tools that execute in the
-        agent's own sandbox (ADR 0009), built — and gated on its isolation — here at build time.
+        A ``spec.sandbox`` block adds ``run_python`` / ``run_shell`` tools that run in the agent's
+        own sandbox, built and isolation-checked here at build time.
         """
         from agentship.tools import resolve_tool
 
@@ -435,13 +435,12 @@ class LangGraphEngine(Engine):
             for ref in (spec.tools or [])
         ]
         if spec.sandbox is not None:
-            from agentship.sandbox import build_sandbox, sandbox_tools
+            from agentship.sandbox import sandbox_tools
 
-            # One sandbox per agent: a team's members each get their own, so one member's code can
-            # never reach another's. Each call inside it still starts from a fresh environment.
-            sandbox = build_sandbox(spec.sandbox, agent=spec.name)
+            # One runner per agent, so team members never share an execution environment.
             tools += [
-                to_langchain_tool(tool, confirm_writes=confirm) for tool in sandbox_tools(sandbox)
+                to_langchain_tool(tool, confirm_writes=confirm)
+                for tool in sandbox_tools(spec.sandbox, agent=spec.name)
             ]
         if spec.mcp:
             from .mcp import discover_mcp_tools_sync
