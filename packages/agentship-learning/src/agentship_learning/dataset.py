@@ -1,9 +1,4 @@
-"""Turn recorded turns plus human feedback into a frozen, content-addressed dataset.
-
-A :class:`Dataset` is the population a candidate is judged on. Its ``version`` is a digest of its
-examples, so a gate decision names exactly the data it was made on and a changed dataset can never
-be mistaken for the old one (Kitaru calls the same idea an immutable cohort version).
-"""
+"""Recorded turns plus human feedback become a frozen dataset whose version is its digest."""
 
 from __future__ import annotations
 
@@ -13,19 +8,17 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Literal
 
+from agentship.errors import AgentShipError
+from agentship.observability import semconv
 from pydantic import BaseModel, ConfigDict, ValidationError
 
-from ..errors import AgentShipError
-from ..observability import semconv
 from .traces import RecordedTrace
 
 
 class Feedback(BaseModel):
-    """A human (or upstream annotation) judgement on one recorded turn, keyed by trace id.
+    """A judgement on one recorded turn, keyed by trace id.
 
-    ``rating: up`` with no ``expected`` keeps the recorded answer as the reference, so an approved
-    answer becomes a regression check. ``expected`` is a correction: what the agent should have
-    said, which the turn is scored against from then on.
+    ``rating: up`` keeps the recorded answer as a regression check; ``expected`` is a correction.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -71,11 +64,9 @@ def examples_from_traces(
     *,
     agent: str | None = None,
 ) -> list[Example]:
-    """Build one :class:`Example` per successful recorded turn that carries its input.
+    """One :class:`Example` per turn recorded with its input (``capture_content: true``).
 
-    Turns recorded without ``capture_content`` have no input text and are skipped: there is
-    nothing to replay. Errored turns are skipped unless feedback supplies an ``expected`` answer,
-    because a correction is exactly what turns a failure into a useful example.
+    Errored turns are kept only when feedback supplies an ``expected`` answer.
     """
     feedback = feedback or {}
     out: list[Example] = []

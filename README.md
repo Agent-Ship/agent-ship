@@ -251,6 +251,7 @@ Several distributions, released together, one version. Install only what you nee
 | [`agentship-observability`](https://pypi.org/project/agentship-observability/) | The OpenTelemetry pipeline and its exporters |
 | [`agentship-cli`](https://pypi.org/project/agentship-cli/) | `agentship run`, `serve`, `verify`, `doctor`, `init` |
 | `agentship-voice` | The same agent over a live audio stream (Pipecat or LiveKit); first published with `0.0.3` |
+| `agentship-learning` | Continual learning from traces: datasets, an eval gate, approval and promotion; not yet published |
 
 `agentship-core` imports no vendor library. That is what keeps the seams honest: the engine
 can be replaced without touching the kernel, and a conformance matrix fails the build if an

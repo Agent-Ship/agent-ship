@@ -1,26 +1,28 @@
-"""Continual-learning loop: OTLP traces -> dataset -> candidate -> gate -> approval -> promotion."""
+"""The loop in-process: OTLP traces -> dataset -> candidate -> gate -> approval -> promotion."""
 
 from __future__ import annotations
 
 import pytest
 import yaml
 from agentship.errors import AgentShipError, SpecError
-from agentship.learning import (
+from agentship.observability import SpanKind, semconv
+from agentship.spec import AgentSpec
+from agentship_learning import (
     Dataset,
-    EvolutionStore,
+    Evolution,
     Example,
     Feedback,
+    FileStore,
     GatePolicy,
+    RunOutcome,
     apply_overlay,
     compare,
     evaluate,
     examples_from_traces,
+    open_store,
     read_otlp_json,
     revision_id,
 )
-from agentship.learning.evaluate import RunOutcome
-from agentship.observability import SpanKind, semconv
-from agentship.spec import AgentSpec
 
 TRACE_A = "0af7651916cd43dd8448eb211c80319c"
 TRACE_B = "1bf7651916cd43dd8448eb211c80319d"
@@ -208,7 +210,7 @@ async def test_gate_blocks_regressions_and_cost_and_passes_improvements():
 
 
 async def test_store_requires_gate_then_human_approval_then_promotes(tmp_path):
-    store = EvolutionStore(tmp_path / "evo")
+    store = Evolution(FileStore(tmp_path / "evo"))
     base_spec = AgentSpec(name="helper", engine="echo", prompt="old")
     base = store.bootstrap(base_spec, by="ci")
     assert store.active("helper") == base
@@ -259,7 +261,7 @@ async def test_store_requires_gate_then_human_approval_then_promotes(tmp_path):
 
 
 async def test_a_promotion_invalidates_older_gate_runs(tmp_path):
-    store = EvolutionStore(tmp_path)
+    store = Evolution(open_store(str(tmp_path)))
     base_spec = AgentSpec(name="helper", engine="echo", prompt="old")
     base = store.bootstrap(base_spec, by="ci")
     one = store.propose(apply_overlay(base_spec, {"prompt": "1"}), parent=base, by="ci")
@@ -277,3 +279,10 @@ async def test_a_promotion_invalidates_older_gate_runs(tmp_path):
         store.promote("helper", two, by="ci")
     with pytest.raises(AgentShipError, match="no revision"):
         store.spec("helper", "deadbeef0000")
+
+
+def test_open_store_resolves_backends_by_scheme(tmp_path):
+    assert isinstance(open_store(str(tmp_path)), FileStore)
+    assert open_store(f"file://{tmp_path}").root == tmp_path
+    with pytest.raises(AgentShipError, match="no learning store 'postgres'"):
+        open_store("postgres://db/evolution")

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -10,11 +10,9 @@ from .evaluate import EvalReport
 
 
 class GatePolicy(BaseModel):
-    """What a candidate must show before a human is even asked to approve it.
+    """What a candidate must show before a human is asked to approve it.
 
-    Defaults are strict: at least one scored example, no example that passed under the baseline
-    may fail under the candidate, the pass rate may not drop, and cost is unconstrained unless
-    ``max_cost_ratio`` is set.
+    Defaults: one scored example, no regressions, no pass-rate drop; cost only if set.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -39,7 +37,6 @@ class GateDecision:
     candidate_cost_usd: float
     scored: int
     dataset_version: str
-    extra: dict = field(default_factory=dict)
 
     def to_dict(self) -> dict:
         return {
@@ -57,11 +54,7 @@ class GateDecision:
 
 
 def compare(baseline: EvalReport, candidate: EvalReport, policy: GatePolicy) -> GateDecision:
-    """Decide whether ``candidate`` may be offered for promotion over ``baseline``.
-
-    Both reports must come from the same dataset version; a regression is an example the baseline
-    passed and the candidate did not, an improvement the reverse.
-    """
+    """Pair both reports by example (same dataset version required) and apply ``policy``."""
     if baseline.dataset_version != candidate.dataset_version:
         raise ValueError(
             f"reports are on different datasets ({baseline.dataset_version} vs "

@@ -4,7 +4,14 @@ An agent can improve from its own production traffic without anyone hand-editing
 production. Traces become a dataset, a candidate change is measured against the agent that is
 serving today, and only a candidate that passes the gate *and* has a named human's approval is
 promoted. Every step is in a ledger, and rollback is one command.
-See [ADR 0007](../decisions/0007-continual-learning-from-traces.md) for the research and design.
+
+It ships as its own package so the kernel stays small:
+
+```bash
+pip install "agentship-sdk[learning]"
+```
+
+Without it, `agentship learn` says which package to install.
 
 ## What it is
 
@@ -22,6 +29,9 @@ See [ADR 0007](../decisions/0007-continual-learning-from-traces.md) for the rese
 - **Human approval, then promotion.** `approve` needs a passing gate run against the revision
   that is active now; `promote` needs an approval after that run. Promoting another revision
   voids older gate runs.
+- **A pluggable store.** Revisions and the ledger go through a `LearningStore`. A plain path
+  uses the file store; `<scheme>://...` picks a store a package registers under the
+  `agentship.learning_stores` entry-point group.
 
 ## Use it
 
@@ -55,7 +65,8 @@ agentship learn rollback support --by harshul --write-to agents/support.yaml
 `evaluate` exits non-zero when the gate fails, so a CI job can stop there. The store defaults to
 `.agentship/evolution/`; keep it in the agent's repository so a promotion is a reviewable diff.
 
-From Python, the same pieces are in `agentship.learning`.
+From Python, the same pieces are in `agentship_learning` (`Evolution(open_store(path))` for the
+promotion rules).
 
 ## Limits
 
@@ -68,9 +79,10 @@ From Python, the same pieces are in `agentship.learning`.
 
 ## Proven by
 
-- `packages/agentship-core/tests/test_learning.py`: OTLP reading, feedback joins, dataset
-  versioning, the overlay guard, the gate's regression and cost rules, and the
-  gate → approval → promotion → rollback ordering.
-- `packages/agentship-observability/tests/test_otlp_reader_parity.py`: spans from the real OTel
+- `packages/agentship-learning/tests/test_learning.py`: OTLP reading, feedback joins, dataset
+  versioning, the overlay guard, the gate's regression and cost rules, store resolution, and
+  the gate → approval → promotion → rollback ordering.
+- `packages/agentship-learning/tests/test_otlp_reader_parity.py`: spans from the real OTel
   observer, encoded as OTLP, read back into the same tree `RecordingObserver` captured.
-- `packages/agentship-cli/tests/test_cli_learn.py`: the whole loop through `agentship learn`.
+- `packages/agentship-cli/tests/test_cli_learn.py`: the whole loop through `agentship learn`,
+  and the install hint when the package is missing.

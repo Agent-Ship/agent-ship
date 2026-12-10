@@ -1,11 +1,6 @@
-"""Read OTLP/JSON trace exports back into AgentShip's :class:`TraceView` span trees.
+"""Read OTLP/JSON exports (an OTel Collector ``file`` exporter's output) into :class:`TraceView`.
 
-The input is the OTLP/JSON encoding of ``ExportTraceServiceRequest`` (``resourceSpans`` →
-``scopeSpans`` → ``spans``): what the OpenTelemetry Collector's ``file`` exporter writes, one
-request per line. Reading the standard wire format instead of a vendor export means the same file
-works whichever backend (Phoenix, Langfuse, Opik) the agent also exports to, and nothing here
-imports OpenTelemetry. ``test_otlp_reader_parity.py`` in ``agentship-observability`` proves the
-reader rebuilds the tree the real OTel observer emitted.
+The standard wire format works whichever backend the agent also exports to.
 """
 
 from __future__ import annotations
@@ -18,8 +13,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from ..errors import AgentShipError
-from ..observability import SpanKind, SpanNode, TraceView, semconv
+from agentship.errors import AgentShipError
+from agentship.observability import SpanKind, SpanNode, TraceView, semconv
 
 
 @dataclass(frozen=True)
@@ -36,11 +31,7 @@ class RecordedTrace:
 
 
 def _hex_id(value: str) -> str:
-    """Normalise a span/trace id to lowercase hex.
-
-    The OTLP/JSON spec encodes ids as hex, but protobuf's generic JSON mapping (what
-    ``MessageToJson`` emits) encodes bytes as base64, and both are seen in the wild.
-    """
+    """Normalise an id to lowercase hex; protobuf's generic JSON mapping emits base64 instead."""
     if value and all(c in "0123456789abcdefABCDEF" for c in value) and len(value) in (16, 32):
         return value.lower()
     try:
@@ -118,12 +109,9 @@ def _build(span: Mapping[str, Any], children: Mapping[str | None, list]) -> Span
 
 
 def read_otlp_json(source: str | Path | Mapping[str, Any]) -> list[RecordedTrace]:
-    """Rebuild every trace in an OTLP/JSON export, one :class:`RecordedTrace` per root span.
+    """One :class:`RecordedTrace` per root span in a file path or parsed request.
 
-    ``source`` is a path to an export file or an already-parsed request mapping. Spans are grouped
-    by trace id and re-linked through ``parentSpanId``; children keep start-time order. A trace
-    with several roots (a span whose parent is not in the file) yields one entry per root, so a
-    partial export degrades to partial trees instead of failing.
+    A span whose parent is missing becomes its own root, so a partial export gives partial trees.
     """
     if isinstance(source, Mapping):
         requests: Iterable[Mapping[str, Any]] = [source]

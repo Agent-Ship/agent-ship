@@ -1,8 +1,6 @@
-"""Candidate spec revisions: a bounded overlay on the baseline, identified by content.
+"""Candidates are overlays limited to :data:`TUNABLE_FIELDS`, identified by content.
 
-A candidate may change only the fields that alter behaviour without changing what the agent *is*
-(:data:`TUNABLE_FIELDS`). Engine, tools, durability and exposure stay fixed, so a learning loop can
-never widen an agent's permissions on its way to production.
+Engine, tools, durability and exposure stay fixed, so learning never widens permissions.
 """
 
 from __future__ import annotations
@@ -12,10 +10,9 @@ import json
 from collections.abc import Mapping
 from typing import Any
 
+from agentship.errors import SpecError
+from agentship.spec import AgentSpec
 from pydantic import ValidationError
-
-from ..errors import SpecError
-from ..spec import AgentSpec
 
 #: Spec fields a candidate may change. Everything else is the agent's identity and contract.
 TUNABLE_FIELDS = frozenset({"prompt", "model", "params", "skills"})
@@ -33,10 +30,9 @@ def revision_id(spec: AgentSpec) -> str:
 
 
 def apply_overlay(spec: AgentSpec, overlay: Mapping[str, Any]) -> AgentSpec:
-    """Return ``spec`` with ``overlay`` applied; ``params`` merges key by key.
+    """Return ``spec`` with ``overlay`` applied (``params`` merges key by key).
 
-    Raises :class:`SpecError` for a field outside :data:`TUNABLE_FIELDS`, or when the result is
-    not a valid spec.
+    Raises :class:`SpecError` for a non-tunable field or an invalid result.
     """
     illegal = sorted(set(overlay) - TUNABLE_FIELDS)
     if illegal:

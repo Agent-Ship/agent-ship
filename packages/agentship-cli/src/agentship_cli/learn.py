@@ -1,7 +1,6 @@
-"""``agentship learn``: the continual-learning loop from the command line (ADR 0007).
+"""``agentship learn``: dataset -> propose -> evaluate -> approve -> promote -> rollback.
 
-traces → ``dataset`` → ``propose`` → ``evaluate`` (gate) → ``approve`` (a named human) →
-``promote`` (writes the spec a GitOps deploy picks up) → ``rollback`` if needed.
+Needs the optional ``agentship-learning`` package; each command imports it lazily.
 """
 
 from __future__ import annotations
@@ -13,25 +12,15 @@ from pathlib import Path
 import click
 import yaml
 from agentship.errors import AgentShipError
-from agentship.learning import (
-    Dataset,
-    EvolutionStore,
-    GatePolicy,
-    apply_overlay,
-    compare,
-    evaluate,
-    examples_from_traces,
-    load_feedback,
-    read_otlp_json,
-)
-from agentship.learning.registry import ledger_json
 from agentship.spec import load_spec
+
+_MISSING = 'agentship learn needs the learning package: pip install "agentship-sdk[learning]"'
 
 _STORE = click.option(
     "--store",
     default=".agentship/evolution",
     show_default=True,
-    help="Directory holding revisions and the ledger.",
+    help="A directory, or <scheme>://... for an installed learning-store plugin.",
 )
 
 
@@ -39,9 +28,22 @@ def _fail(exc: Exception) -> None:
     raise click.ClickException(str(exc)) from exc
 
 
+def _evolution(store: str):
+    from agentship_learning import Evolution, open_store
+
+    try:
+        return Evolution(open_store(store))
+    except AgentShipError as exc:
+        _fail(exc)
+
+
 @click.group()
 def learn() -> None:
     """Evolve an agent from its production traces, behind an eval gate and human approval."""
+    try:
+        import agentship_learning  # noqa: F401
+    except ImportError as exc:
+        raise click.ClickException(_MISSING) from exc
 
 
 @learn.command()
@@ -57,6 +59,8 @@ def dataset(
 
     Only turns recorded with observability.capture_content: true carry the input to replay.
     """
+    from agentship_learning import Dataset, examples_from_traces, load_feedback, read_otlp_json
+
     try:
         traces = read_otlp_json(otlp_file)
         fb = load_feedback(feedback) if feedback else None
@@ -98,11 +102,12 @@ def propose(
     by: str,
     store: str,
 ) -> None:
-    """Register a candidate revision of the agent in SPEC_FILE.
+    """Register a candidate: the active revision with the overlay applied.
 
-    The first call records SPEC_FILE itself as the active baseline. The candidate is the
-    active revision with the overlay applied.
+    The first call records SPEC_FILE itself as the active baseline.
     """
+    from agentship_learning import apply_overlay
+
     changes: dict = yaml.safe_load(Path(overlay).read_text()) if overlay else {}
     if not isinstance(changes, dict):
         raise click.ClickException("--overlay must be a YAML mapping")
@@ -112,7 +117,7 @@ def propose(
         changes["prompt"] = Path(prompt_file).read_text()
     if not changes:
         raise click.ClickException("nothing to change: pass --overlay, --model or --prompt-file")
-    evo = EvolutionStore(store)
+    evo = _evolution(store)
     try:
         spec = load_spec(spec_file)
         parent = evo.bootstrap(spec, by=by)
@@ -146,7 +151,9 @@ def evaluate_cmd(
 
     Exits non-zero when the gate fails, so a pipeline can stop there.
     """
-    evo = EvolutionStore(store)
+    from agentship_learning import Dataset, GatePolicy, compare, evaluate
+
+    evo = _evolution(store)
     try:
         baseline = evo.active(agent)
         if baseline is None:
@@ -177,7 +184,7 @@ def evaluate_cmd(
 def approve(agent: str, revision: str, by: str, note: str | None, store: str) -> None:
     """Approve REVISION for promotion; refused unless its latest gate run passed."""
     try:
-        EvolutionStore(store).approve(agent, revision, by=by, note=note)
+        _evolution(store).approve(agent, revision, by=by, note=note)
     except AgentShipError as exc:
         _fail(exc)
     click.echo(f"{agent}: {revision} approved by {by}")
@@ -197,7 +204,7 @@ def approve(agent: str, revision: str, by: str, note: str | None, store: str) ->
 def promote(agent: str, revision: str, by: str, write_to: str | None, store: str) -> None:
     """Make REVISION active; needs a passing gate run and an approval after it."""
     try:
-        event = EvolutionStore(store).promote(agent, revision, by=by, write_to=write_to)
+        event = _evolution(store).promote(agent, revision, by=by, write_to=write_to)
     except AgentShipError as exc:
         _fail(exc)
     click.echo(f"{agent}: {event.parent} -> {revision}")
@@ -211,7 +218,7 @@ def promote(agent: str, revision: str, by: str, write_to: str | None, store: str
 def rollback(agent: str, by: str, write_to: str | None, store: str) -> None:
     """Re-activate the revision that was active before the current one."""
     try:
-        event = EvolutionStore(store).rollback(agent, by=by, write_to=write_to)
+        event = _evolution(store).rollback(agent, by=by, write_to=write_to)
     except AgentShipError as exc:
         _fail(exc)
     click.echo(f"{agent}: {event.parent} -> {event.revision}")
@@ -223,10 +230,10 @@ def rollback(agent: str, by: str, write_to: str | None, store: str) -> None:
 @_STORE
 def history(agent: str, as_json: bool, store: str) -> None:
     """Show AGENT's ledger: every proposal, gate run, approval and promotion."""
-    evo = EvolutionStore(store)
+    evo = _evolution(store)
     events = evo.history(agent)
     if as_json:
-        click.echo(ledger_json(events))
+        click.echo(json.dumps([e.model_dump(exclude_none=True) for e in events], indent=2))
         return
     active = evo.active(agent)
     for e in events:

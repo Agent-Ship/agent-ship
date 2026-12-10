@@ -1,0 +1,24 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "agentship-learning"
+version = "0.0.4"
+description = "AgentShip continual learning — production traces become datasets, candidate spec revisions are gated against the serving revision, and promotion needs a named human approval."
+readme = "README.md"
+requires-python = ">=3.13"
+license = "Apache-2.0"
+dependencies = [
+    "agentship-core==0.0.4",
+    "pydantic>=2",
+    "pyyaml>=6",
+]
+
+# Where revisions and the ledger live. A backend registers under its URL scheme
+# (`postgres://...` -> `postgres`); a plain path uses the file store.
+[project.entry-points."agentship.learning_stores"]
+file = "agentship_learning.stores:FileStore"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/agentship_learning"]

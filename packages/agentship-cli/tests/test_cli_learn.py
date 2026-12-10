@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sys
 
 import yaml
 from agentship_cli.main import main
@@ -84,3 +85,14 @@ def test_propose_needs_a_change(tmp_path):
     spec.write_text("name: hello\nengine: echo\n")
     result = CliRunner().invoke(main, ["learn", "propose", str(spec), "--store", str(tmp_path)])
     assert result.exit_code == 1 and "nothing to change" in result.output
+
+
+def test_learn_names_the_install_when_the_package_is_missing(monkeypatch):
+    monkeypatch.setitem(sys.modules, "agentship_learning", None)
+    result = CliRunner().invoke(main, ["learn", "history", "hello"])
+    assert result.exit_code == 1 and "agentship-sdk[learning]" in result.output
+
+
+def test_unknown_store_scheme_is_a_clear_error(tmp_path):
+    result = CliRunner().invoke(main, ["learn", "history", "hello", "--store", "pg://db"])
+    assert result.exit_code == 1 and "no learning store 'pg'" in result.output

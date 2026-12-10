@@ -63,7 +63,7 @@ jobs:
       - id: plan
         name: Resolve the package list
         run: |
-          all='agentship-core agentship-langgraph agentship-service agentship-observability agentship-eval agentship-cli agentship-voice agentship-sdk'
+          all='agentship-core agentship-langgraph agentship-service agentship-observability agentship-eval agentship-cli agentship-voice agentship-learning agentship-sdk'
           requested='${{ inputs.packages }}'
           # A tag release always publishes everything; only a manual run may subset.
           if [ -z "$requested" ] || [ "$requested" = "all" ]; then
@@ -122,7 +122,7 @@ jobs:
         run: |
           for pkg in agentship-core agentship-langgraph agentship-service \
                      agentship-observability agentship-eval agentship-cli \
-                     agentship-voice agentship-sdk; do
+                     agentship-voice agentship-learning agentship-sdk; do
             python -m build --outdir dist "packages/$pkg"
           done
 

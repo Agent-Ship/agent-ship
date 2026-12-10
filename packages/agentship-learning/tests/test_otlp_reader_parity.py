@@ -1,16 +1,14 @@
-"""The OTLP/JSON reader rebuilds exactly the tree the real OTel observer emitted.
+"""Spans from the real OTel observer, encoded as OTLP/JSON, read back into the same tree.
 
-Spans go through the OTLP protobuf encoder (what an OTLP exporter sends a Collector) and protobuf's
-JSON mapping, then back through ``agentship.learning.read_otlp_json``; the result must match the
-tree a ``RecordingObserver`` captured for the same turn.
+``RecordingObserver`` captures the reference tree for the same turn.
 """
 
 from __future__ import annotations
 
-from agentship.learning import examples_from_traces, read_otlp_json
 from agentship.observability import RecordingObserver, semconv
 from agentship.runtime import build_agent
 from agentship.spec import AgentSpec
+from agentship_learning import examples_from_traces, read_otlp_json
 from agentship_observability import OTelObserver
 from google.protobuf.json_format import MessageToDict
 from opentelemetry.exporter.otlp.proto.common.trace_encoder import encode_spans

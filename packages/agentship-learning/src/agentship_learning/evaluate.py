@@ -1,9 +1,6 @@
-"""Replay a dataset against one spec and score every example.
+"""Replay a dataset against one spec through the real runtime and score every example.
 
-The default runner builds the agent with :func:`~agentship.runtime.build_agent` and a
-:class:`~agentship.observability.RecordingObserver`, so cost comes from the same span attributes
-production traces carry. Tool calls run live; replaying them from the recording is Kitaru's job and
-a follow-up seam (ADR 0007).
+Tool calls run live; recorded-tool replay is a follow-up.
 """
 
 from __future__ import annotations
@@ -12,8 +9,10 @@ import time
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 
-from ..observability import RecordingObserver, semconv
-from ..spec import AgentSpec
+from agentship.observability import RecordingObserver, semconv
+from agentship.runtime import build_agent
+from agentship.spec import AgentSpec
+
 from .dataset import Dataset, Example
 
 #: Score one answer: ``True``/``False``, or ``None`` when the example cannot be scored.
@@ -41,8 +40,6 @@ def contains_expected(example: Example, output: str) -> bool | None:
 
 async def run_with_runtime(spec: AgentSpec, text: str) -> RunOutcome:
     """The default runner: one real turn through the AgentShip runtime."""
-    from ..runtime import build_agent
-
     observer = RecordingObserver()
     result = await build_agent(spec, observer=observer).run(text)
     cost = 0.0
@@ -105,10 +102,7 @@ async def evaluate(
     runner: Runner | None = None,
     scorers: Sequence[Scorer] = (contains_expected,),
 ) -> EvalReport:
-    """Run every example through ``spec`` and score it; an exception counts as a failure.
-
-    With several scorers an example passes only if every scorer that can score it passes.
-    """
+    """Run and score every example; a crash fails it, and every applicable scorer must pass."""
     runner = runner or run_with_runtime
     results: list[ExampleResult] = []
     for example in dataset.examples:
