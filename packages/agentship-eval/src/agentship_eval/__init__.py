@@ -1,4 +1,4 @@
-"""Vendor-free evaluation kernel: datasets, scorers, and offline runner."""
+"""Offline evaluation and baseline-vs-variant experiments for AgentShip specs."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ from .experiment import (
 )
 from .runner import CaseResult, EvalReport, Runner, RunOutcome, run_eval, run_with_runtime
 from .scorers import (
-    BUILTIN_SCORERS,
+    SCORERS,
     ContainsScorer,
     ExactMatchScorer,
     JsonFieldsScorer,
@@ -26,7 +26,7 @@ from .scorers import (
 )
 
 __all__ = [
-    "BUILTIN_SCORERS",
+    "SCORERS",
     "CaseResult",
     "ContainsScorer",
     "EvalCase",

@@ -63,6 +63,7 @@ jobs:
             -e 'packages/agentship-langgraph[autonomous,mcp,postgres]' \
             -e 'packages/agentship-service[serve,a2a]' \
             -e 'packages/agentship-observability[phoenix]' \
+            -e packages/agentship-eval \
             -e packages/agentship-cli \
             -e packages/agentship-sdk \
             -e 'packages/agentship-voice[all]'
@@ -110,8 +111,8 @@ jobs:
       - name: Build every wheel and sdist
         run: |
           for pkg in agentship-core agentship-langgraph agentship-service \
-                     agentship-observability agentship-cli agentship-sdk \
-                     agentship-voice; do
+                     agentship-observability agentship-eval agentship-cli \
+                     agentship-sdk agentship-voice; do
             python -m build --outdir dist "packages/$pkg"
           done
           ls -l dist
@@ -139,6 +140,7 @@ jobs:
             "$(resolve agentship_langgraph)[autonomous,mcp,postgres]" \
             "$(resolve agentship_service)[serve,a2a]" \
             "$(resolve agentship_observability)[phoenix]" \
+            "$(resolve agentship_eval)" \
             "$(resolve agentship_cli)" \
             "$(resolve agentship_sdk)" \
             "$(resolve agentship_voice)[all]"
@@ -149,9 +151,12 @@ jobs:
       - name: Assert the tests will import the INSTALLED package
         run: |
           /tmp/clean/bin/python - <<'EOF'
-          import agentship, agentship.conformance, agentship_cli.verify, agentship_langgraph.testing
+          import agentship, agentship.conformance, agentship_cli.verify, agentship_eval, agentship_langgraph.testing
           assert "site-packages" in agentship.__file__, (
               f"importing the source tree, not the wheel: {agentship.__file__}"
+          )
+          assert "site-packages" in agentship_eval.__file__, (
+              f"importing the source tree, not the wheel: {agentship_eval.__file__}"
           )
           print("importing from the wheel:", agentship.__file__)
           EOF

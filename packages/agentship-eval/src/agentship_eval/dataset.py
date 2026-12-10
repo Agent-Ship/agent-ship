@@ -1,4 +1,4 @@
-"""Frozen, content-addressed evaluation datasets (JSONL and YAML)."""
+"""Evaluation dataset models and JSONL/YAML loaders."""
 
 from __future__ import annotations
 
@@ -9,13 +9,12 @@ from pathlib import Path
 from typing import Any
 
 import yaml
+from agentship.errors import AgentShipError
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
-
-from ..errors import AgentShipError
 
 
 class EvalCase(BaseModel):
-    """One evaluation row: input text plus optional expectations for scorers."""
+    """One evaluation example: input text plus optional scoring expectations."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -29,7 +28,7 @@ class EvalCase(BaseModel):
 
 
 class EvalDataset(BaseModel):
-    """An immutable, content-addressed collection of :class:`EvalCase` items."""
+    """Immutable, content-addressed collection of :class:`EvalCase` items."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -39,16 +38,18 @@ class EvalDataset(BaseModel):
 
     @classmethod
     def from_cases(cls, cases: Sequence[EvalCase], *, name: str = "dataset") -> EvalDataset:
-        """Build a dataset and compute its deterministic 16-hex content digest."""
+        """Build a dataset with a deterministic 16-hex SHA-256 content version."""
         frozen = tuple(cases)
         canonical = json.dumps(
-            [c.model_dump(mode="json") for c in frozen], sort_keys=True, separators=(",", ":")
+            [c.model_dump(mode="json") for c in frozen],
+            sort_keys=True,
+            separators=(",", ":"),
         )
         digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:16]
         return cls(name=name, cases=frozen, version=digest)
 
 
-def _parse_case(raw: Any, index: int, source: str) -> EvalCase:
+def _parse_case(raw: Any, index: int, source: Path) -> EvalCase:
     if not isinstance(raw, dict):
         raise AgentShipError(f"{source}: case #{index} must be a mapping")
     data = dict(raw)
@@ -60,43 +61,46 @@ def _parse_case(raw: Any, index: int, source: str) -> EvalCase:
 
 
 def load_dataset(path: str | Path) -> EvalDataset:
-    """Load an :class:`EvalDataset` from a ``.jsonl`` or ``.yaml``/``.yml`` file."""
+    """Load an evaluation dataset from a ``.jsonl``, ``.yaml``, or ``.yml`` file."""
     file_path = Path(path)
     if not file_path.is_file():
         raise AgentShipError(f"dataset not found: {file_path}")
 
     suffix = file_path.suffix.lower()
+    text = file_path.read_text(encoding="utf-8")
+    name = file_path.stem
+
     if suffix == ".jsonl":
-        cases: list[EvalCase] = []
-        for lineno, line in enumerate(file_path.read_text(encoding="utf-8").splitlines(), 1):
-            if not line.strip():
+        raw_items: list[Any] = []
+        for lineno, line in enumerate(text.splitlines(), start=1):
+            stripped = line.strip()
+            if not stripped:
                 continue
             try:
-                raw = json.loads(line)
+                raw_items.append(json.loads(stripped))
             except json.JSONDecodeError as exc:
                 raise AgentShipError(f"{file_path}:{lineno}: invalid JSON: {exc}") from exc
-            cases.append(_parse_case(raw, len(cases) + 1, f"{file_path}:{lineno}"))
-        if not cases:
-            raise AgentShipError(f"{file_path}: dataset contains no cases")
-        return EvalDataset.from_cases(cases, name=file_path.stem)
-
-    if suffix in {".yaml", ".yml"}:
+    elif suffix in {".yaml", ".yml"}:
         try:
-            doc = yaml.safe_load(file_path.read_text(encoding="utf-8"))
+            loaded = yaml.safe_load(text)
         except yaml.YAMLError as exc:
             raise AgentShipError(f"{file_path}: invalid YAML: {exc}") from exc
-        if isinstance(doc, list):
-            raw_cases, name = doc, file_path.stem
-        elif isinstance(doc, dict) and isinstance(doc.get("cases"), list):
-            raw_cases = doc["cases"]
-            name = str(doc.get("name") or file_path.stem)
+        if isinstance(loaded, dict) and isinstance(loaded.get("cases"), list):
+            name = str(loaded.get("name") or name)
+            raw_items = loaded["cases"]
+        elif isinstance(loaded, list):
+            raw_items = loaded
         else:
-            raise AgentShipError(f"{file_path}: expected a list of cases or a mapping with 'cases'")
-        if not raw_cases:
-            raise AgentShipError(f"{file_path}: dataset contains no cases")
-        cases = [_parse_case(row, i, str(file_path)) for i, row in enumerate(raw_cases, 1)]
-        return EvalDataset.from_cases(cases, name=name)
+            raise AgentShipError(
+                f"{file_path}: YAML dataset must be a list or mapping with a 'cases' list"
+            )
+    else:
+        raise AgentShipError(
+            f"{file_path}: unsupported dataset format {suffix!r} (expected .jsonl or .yaml)"
+        )
 
-    raise AgentShipError(
-        f"{file_path}: unsupported dataset format {suffix!r} (use .jsonl or .yaml)"
-    )
+    if not raw_items:
+        raise AgentShipError(f"{file_path}: dataset contains no cases")
+
+    cases = [_parse_case(item, idx, file_path) for idx, item in enumerate(raw_items, start=1)]
+    return EvalDataset.from_cases(cases, name=name)

@@ -1,20 +1,22 @@
-"""Tests for built-in eval scorers (exact, regex, json_fields) and LLM-judge hook."""
+"""Tests for built-in scorers, LLM judge, and agentship.scorers plugin discovery."""
 
 from __future__ import annotations
 
 import pytest
 from agentship.errors import AgentShipError
-from agentship.eval import (
+from agentship.spec import AgentSpec
+from agentship_eval import (
+    SCORERS,
     EvalCase,
     EvalDataset,
     ExactMatchScorer,
     JsonFieldsScorer,
     LLMJudgeScorer,
     RegexScorer,
+    ScoreResult,
     resolve_scorer,
     run_eval,
 )
-from agentship.spec import AgentSpec
 
 
 def test_exact_match_scorer() -> None:
@@ -59,26 +61,43 @@ async def test_llm_judge_scorer_callable_and_agent_spec() -> None:
     res_fail = await LLMJudgeScorer(judge_fn=async_fail).score(case, "5")
     assert res_fail.passed is False and res_fail.score == 0.0
 
-    # Offline echo agent returns "echo: ..." which is unparseable -> fail-closed.
+    # Echo returns "echo: ..." which is unparseable -> fail-closed.
     echo_judge = resolve_scorer("llm_judge", judge_spec=AgentSpec(name="judge", engine="echo"))
     res_echo = await echo_judge.score(case, "4")
     assert res_echo.passed is False and "unparseable" in (res_echo.reason or "")
 
 
-async def test_resolve_scorer_and_multi_scorer_run() -> None:
+async def test_entry_point_discovery_and_custom_plugin_scorer() -> None:
+    names = SCORERS.names()
+    for expected in ("contains", "exact", "json_fields", "llm_judge", "regex"):
+        assert expected in names
+
     with pytest.raises(AgentShipError, match="unknown scorer"):
         resolve_scorer("nonexistent")
     with pytest.raises(AgentShipError, match="requires either"):
         resolve_scorer("llm_judge")
 
+    class LengthScorer:
+        name = "min_len"
+
+        def __init__(self, minimum: int = 3) -> None:
+            self._min = minimum
+
+        def score(self, case: EvalCase, output: str, *, trace=None) -> ScoreResult:
+            ok = len(output) >= self._min
+            return ScoreResult(self.name, ok, 1.0 if ok else 0.0)
+
+    SCORERS.register("min_len", LengthScorer)
     spec = AgentSpec(name="echo-agent", engine="echo")
-    ds = EvalDataset.from_cases(
-        [EvalCase(id="c1", input="hi", expected="echo: hi", pattern=r"^echo:")]
-    )
+    ds = EvalDataset.from_cases([EvalCase(id="c1", input="hi", expected="echo: hi", pattern=r"^e")])
     report = await run_eval(
         spec,
         ds,
-        scorers=[resolve_scorer("exact"), resolve_scorer("regex")],
+        scorers=[
+            resolve_scorer("exact"),
+            resolve_scorer("regex"),
+            resolve_scorer("min_len", minimum=5),
+        ],
     )
     assert report.passed_count == 1
-    assert len(report.results[0].scores) == 2
+    assert len(report.results[0].scores) == 3

@@ -145,3 +145,15 @@ def test_eval_cli_variants_experiment(tmp_path: Path) -> None:
     assert data["baseline"]["passed_count"] == 2
     assert data["variants"][0]["name"] == "concise"
     assert data["variants"][0]["pass_rate_delta"] == 0.0
+
+
+def test_eval_cli_missing_eval_package_gives_install_hint(tmp_path: Path, monkeypatch) -> None:
+    import sys
+
+    spec = _write_echo_spec(tmp_path)
+    dataset = _write_dataset(tmp_path)
+    monkeypatch.setitem(sys.modules, "agentship_eval", None)
+
+    res = CliRunner().invoke(main, ["eval", str(spec), "--dataset", str(dataset)])
+    assert res.exit_code != 0
+    assert 'pip install "agentship-sdk[eval]"' in res.output

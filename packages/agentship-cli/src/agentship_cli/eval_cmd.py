@@ -6,28 +6,32 @@ import asyncio
 import json
 import sys
 from pathlib import Path
+from typing import Any
 
 import click
 from agentship.errors import AgentShipError
-from agentship.eval import (
-    Scorer,
-    load_dataset,
-    load_variants,
-    resolve_scorer,
-    run_eval,
-    run_experiment,
-)
 from agentship.spec import load_spec
 
 
-def _build_scorers(names: tuple[str, ...], judge_spec_path: str | None) -> list[Scorer]:
+def _import_eval() -> Any:
+    """Import ``agentship_eval`` lazily, or fail naming the install extra."""
+    try:
+        import agentship_eval
+    except ImportError as exc:
+        raise click.ClickException(
+            'eval needs the eval package — pip install "agentship-sdk[eval]"'
+        ) from exc
+    return agentship_eval
+
+
+def _build_scorers(eval_mod: Any, names: tuple[str, ...], judge_spec_path: str | None) -> list[Any]:
     judge_spec = load_spec(judge_spec_path) if judge_spec_path else None
-    scorers: list[Scorer] = []
+    scorers: list[Any] = []
     for name in names:
         if name == "llm_judge":
-            scorers.append(resolve_scorer(name, judge_spec=judge_spec))
+            scorers.append(eval_mod.resolve_scorer(name, judge_spec=judge_spec))
         else:
-            scorers.append(resolve_scorer(name))
+            scorers.append(eval_mod.resolve_scorer(name))
     return scorers
 
 
@@ -48,7 +52,7 @@ def _build_scorers(names: tuple[str, ...], judge_spec_path: str | None) -> list[
     multiple=True,
     default=("contains",),
     show_default=True,
-    help="Built-in scorer name (repeatable: contains, exact, regex, json_fields, llm_judge).",
+    help="Scorer name from agentship.scorers (repeatable).",
 )
 @click.option(
     "--judge-spec",
@@ -110,22 +114,23 @@ def eval_cmd(
     from .main import load_env_for_run
 
     try:
+        eval_mod = _import_eval()
         if min_pass_rate is not None and not (0.0 <= min_pass_rate <= 1.0):
             raise AgentShipError("--min-pass-rate must be between 0.0 and 1.0")
 
         load_env_for_run(env_file)
         spec = load_spec(spec_file)
-        dataset = load_dataset(dataset_path)
-        scorers = _build_scorers(scorer_names or ("contains",), judge_spec_path)
+        dataset = eval_mod.load_dataset(dataset_path)
+        scorers = _build_scorers(eval_mod, scorer_names or ("contains",), judge_spec_path)
 
         if variants_path is not None:
-            variants = load_variants(variants_path)
-            report = asyncio.run(run_experiment(spec, dataset, variants, scorers=scorers))
+            variants = eval_mod.load_variants(variants_path)
+            report = asyncio.run(eval_mod.run_experiment(spec, dataset, variants, scorers=scorers))
             gate_reports = [("baseline", report.baseline)] + [
                 (v.name, v.report) for v in report.variants
             ]
         else:
-            report = asyncio.run(run_eval(spec, dataset, scorers=scorers))
+            report = asyncio.run(eval_mod.run_eval(spec, dataset, scorers=scorers))
             gate_reports = [(spec.name, report)]
 
         payload = json.dumps(report.to_dict(), indent=2)

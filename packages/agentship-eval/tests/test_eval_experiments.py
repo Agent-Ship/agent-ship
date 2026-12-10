@@ -1,4 +1,4 @@
-"""Tests for baseline-vs-variant experiments (single agent, multi-agent team, CLI)."""
+"""Tests for baseline-vs-variant experiments (single agent and multi-agent team)."""
 
 from __future__ import annotations
 
@@ -6,7 +6,8 @@ from pathlib import Path
 
 import pytest
 from agentship.errors import AgentShipError
-from agentship.eval import (
+from agentship.spec import AgentSpec, MemberSpec
+from agentship_eval import (
     EvalCase,
     EvalDataset,
     MemberOverride,
@@ -16,7 +17,6 @@ from agentship.eval import (
     load_variants,
     run_experiment,
 )
-from agentship.spec import AgentSpec, MemberSpec
 
 
 def test_apply_variant_single_and_team_members() -> None:
@@ -42,7 +42,6 @@ def test_apply_variant_single_and_team_members() -> None:
     assert updated.members[0].prompt == "billing v2"
     assert updated.members[0].model == "openai:gpt-4o"
     assert updated.members[1].prompt == "tech v1"
-    # Baseline remains unmodified.
     assert team.prompt == "base" and team.members[0].prompt == "billing v1"
 
     with pytest.raises(AgentShipError, match="unknown team member"):
@@ -62,13 +61,11 @@ async def test_run_experiment_tracks_deltas_and_works_offline_with_echo() -> Non
     )
     baseline = AgentSpec(name="assistant", engine="echo", prompt="v1")
 
-    # 1. Offline echo execution with zero API keys.
     echo_exp = await run_experiment(baseline, ds, [VariantOverride(name="echo-v2", prompt="v2")])
     assert echo_exp.baseline.passed_count == 2
     assert echo_exp.variants[0].pass_rate_delta == 0.0
     assert "baseline" in echo_exp.format_table() and "echo-v2" in echo_exp.format_table()
 
-    # 2. Fake runner showing improved & regressed cases plus cost/latency deltas.
     async def fake_runner(spec: AgentSpec, text: str) -> RunOutcome:
         if spec.prompt == "v1":
             return RunOutcome(

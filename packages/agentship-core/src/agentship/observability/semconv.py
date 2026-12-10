@@ -39,12 +39,7 @@ LEGACY_SPAN_AGENT = "agent"
 
 
 def agent_span(agent_name: str) -> str:
-    """The root span's name: ``invoke_agent <name>``, e.g. ``invoke_agent research-team``.
-
-    Follows OpenTelemetry's GenAI semantic convention ``invoke_agent {gen_ai.agent.name}`` so
-    Jaeger, Phoenix, and Langfuse recognise agent spans natively without losing the agent's
-    identity in the span list. Falls back to bare ``invoke_agent`` when the name is empty.
-    """
+    """Return the OTel GenAI root span name ``invoke_agent <name>`` (or ``invoke_agent``)."""
     return f"{SPAN_AGENT} {agent_name}" if agent_name else SPAN_AGENT
 
 

@@ -1,19 +1,29 @@
 # Evals & Experiments
 
 Run any AgentShip YAML spec (single agent or multi-agent team) against a versioned
-dataset offline or in CI, score outputs with built-in or custom scorers, and compare
-prompt, model, parameter, or team-member variants against a baseline — with zero cloud
-lock-in.
+dataset offline or in CI, score outputs with plugin scorers, and compare prompt, model,
+parameter, or team-member variants against a baseline — with zero cloud lock-in.
+
+Install the eval package via the SDK extra:
+
+```bash
+pip install "agentship-sdk[eval]"
+```
 
 ## What it is
 
-- **Immutable, content-addressed datasets (`agentship.eval.dataset`).** Load `.jsonl`
+- **Dedicated `agentship-eval` package (`import agentship_eval`).** Keeps
+  `agentship-core` lightweight while sharing the same lockstep version across the
+  workspace. `agentship eval` lazily imports `agentship_eval` and prints the install
+  hint if it is absent.
+- **Immutable, content-addressed datasets (`agentship_eval.dataset`).** Load `.jsonl`
   or `.yaml` files into a frozen `EvalDataset`. Every dataset receives a deterministic
-  16-hex SHA-256 `version` computed from its canonicalized cases so reports are tied to
-  an exact dataset revision.
-- **Pluggable `Scorer` protocol + 5 built-ins (`agentship.eval.scorers`).** Sync or
-  async scorers receive `(case, output, *, trace: TraceView | None)` and return a
-  `ScoreResult(scorer, passed: bool | None, score, reason)`:
+  16-hex SHA-256 `version` computed from its canonicalized cases.
+- **Plugin scorers via `agentship.scorers` (`agentship_eval.scorers`).** Sync or async
+  scorers implement `Scorer` (`score(case, output, *, trace) -> ScoreResult`) and
+  register under `[project.entry-points."agentship.scorers"]` — the same pattern as
+  `agentship.engines` and `agentship.observers` — so external scorers (e.g. Kitaru,
+  RAGAS) plug in with no core or eval edits. Five built-ins ship out of the box:
   - `contains` (default): case-insensitive substring match against `expected`.
   - `exact`: stripped exact match against `expected`.
   - `regex`: regular-expression match against `pattern` (or `expected`).
@@ -21,14 +31,14 @@ lock-in.
     key/value in `expected_json`.
   - `llm_judge`: accepts a sync/async `judge_fn` or a judge `AgentSpec` run through
     `build_agent`, failing closed on unparseable output.
-- **Offline runner (`agentship.eval.runner`).** `run_eval()` executes cases through
+- **Offline runner (`agentship_eval.runner`).** `run_eval()` executes cases through
   `build_agent(spec, observer=RecordingObserver())` (or a custom `Runner`), recording
   per-case latency, `agentship.cost.usd`, and `TraceView`. Works completely offline
   with `engine: echo` or fake providers.
 - **`agentship eval` CLI (`agentship-cli`).** Prints a pass/cost/latency table or JSON
   report, optionally writes `--output report.json`, and gates CI with
   `--min-pass-rate`.
-- **Baseline-vs-variant experiments (`agentship.eval.experiment`).** Declare `prompt`,
+- **Baseline-vs-variant experiments (`agentship_eval.experiment`).** Declare `prompt`,
   `model`, `params` (`ModelParams`), or multi-agent `members` overrides in YAML and run
   `agentship eval --variants variants.yaml` to get pass-rate, cost, and latency deltas
   plus exact `improved_cases` and `regressed_cases`.
@@ -45,7 +55,6 @@ lock-in.
 ### 2. Run `agentship eval`
 
 ```bash
-# Offline smoke run on an echo spec, gating CI at 80% pass rate
 agentship eval examples/hello.yaml \
   --dataset cases.jsonl \
   --scorer contains --scorer regex \
@@ -75,11 +84,19 @@ agentship eval team.yaml \
   --format table
 ```
 
-### 4. Use from Python (e.g. custom scorers or promotion gates)
+### 4. Register a custom scorer plugin
+
+```toml
+# In your package's pyproject.toml
+[project.entry-points."agentship.scorers"]
+my_scorer = "my_pkg.scorers:MyScorer"
+```
+
+### 5. Use from Python (e.g. `agentship-learning` promotion gates)
 
 ```python
-from agentship.eval import EvalCase, EvalDataset, resolve_scorer, run_eval
 from agentship.spec import AgentSpec
+from agentship_eval import EvalCase, EvalDataset, resolve_scorer, run_eval
 
 spec = AgentSpec(name="hello", engine="echo")
 dataset = EvalDataset.from_cases([EvalCase(id="c1", input="hi", expected="hi")])
@@ -89,9 +106,9 @@ assert report.passed_threshold(1.0)
 
 ## Status & limits
 
-- **Shipped in 0.3.0 (offline & CI):** dataset loading/versioning, `Scorer` protocol,
-  built-in scorers (`contains`, `exact`, `regex`, `json_fields`, `llm_judge`),
-  `agentship eval` CLI with `--min-pass-rate`, and single-agent / multi-agent
-  `--variants` experiments.
-- **Out of scope for this release:** parallel distributed fan-out (planned via Argo
-  Workflows) and Kitaru trace replay (tracked separately in `#88`).
+- **Shipped:** `agentship-eval` package (`agentship-sdk[eval]`), content-addressed
+  datasets, `agentship.scorers` entry-point registry + 5 built-in scorers, `agentship
+  eval` CLI with `--min-pass-rate`, and single-agent / multi-agent `--variants`
+  experiments.
+- **Out of scope:** parallel distributed fan-out (planned via Argo Workflows) and
+  Kitaru trace replay (tracked separately in `#88`).

@@ -8,10 +8,10 @@ from pathlib import Path
 from typing import Any
 
 import yaml
+from agentship.errors import AgentShipError
+from agentship.spec import AgentSpec, MemberSpec, ModelParams
 from pydantic import BaseModel, ConfigDict, ValidationError
 
-from ..errors import AgentShipError
-from ..spec import AgentSpec, MemberSpec, ModelParams
 from .dataset import EvalDataset
 from .runner import EvalReport, Runner, run_eval
 from .scorers import Scorer
@@ -171,6 +171,7 @@ class ExperimentReport:
         }
 
     def format_table(self) -> str:
+        """Render a side-by-side baseline-vs-variants comparison table."""
         header = (
             f"Experiment: {self.baseline.spec_name}  "
             f"Dataset: {self.dataset_name} ({self.dataset_version})"
