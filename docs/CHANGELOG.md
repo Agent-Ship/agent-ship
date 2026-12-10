@@ -24,9 +24,6 @@ they were written before the project cut tagged releases.
 ## [Unreleased]
 
 ### Added
-- **Duplicate PRs from parallel agent sessions went unnoticed until review.** A `jinx` workflow
-  now compares each new PR with the open ones and comments once when it finds a likely
-  duplicate, with the reasons. The `agentship-pr` skill runs `jinx precheck` before opening.
 - **Image models have a vendor-free port.** `agentship.media.ImageModel` turns a prompt into
   `GeneratedImage` values (bytes, MIME type, size, model, revised prompt, cost), picked by a
   `provider/model` string through the `IMAGE_MODELS` registry. `fake/<anything>` draws
