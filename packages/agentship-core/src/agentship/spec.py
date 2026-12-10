@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import importlib
 import importlib.util
+import re
 import sys
 from collections.abc import Callable
 from pathlib import Path
@@ -141,6 +142,65 @@ class MemberSpec(BaseModel):
                 f"inline prompt, or a networked a2a block — but sets more than one. Choose one."
             )
         return self
+
+
+class SandboxSpec(BaseModel):
+    """Where the agent's generated code runs — the ``sandbox:`` block (see ADR 0009).
+
+    Declaring it binds ``run_python`` / ``run_shell`` tools (``tools``) that execute in an isolated
+    sandbox, never in the agent's process. ``isolation`` is the *minimum* the agent accepts: the
+    build fails if the backend, as configured, provides less (``docker`` defaults to gVisor's
+    ``runsc`` runtime so the default demand of ``gvisor`` is met). Every call gets a fresh
+    environment; nothing persists between calls or leaks across agents.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    #: The registered backend: ``docker`` (local / single host) or ``subprocess`` (dev only).
+    backend: str = "docker"
+    #: The weakest isolation the agent accepts: process < container < gvisor < microvm.
+    isolation: Literal["process", "container", "gvisor", "microvm"] = "gvisor"
+    #: docker: the OCI runtime (``runsc`` for gVisor). Unset → ``runsc`` when isolation is gvisor.
+    runtime: str | None = None
+    #: docker: the container CLI (``docker`` or a compatible one such as ``podman``).
+    binary: str = "docker"
+    #: docker: the image code runs in.
+    image: str = "python:3.13-slim"
+    #: The Python interpreter inside the sandbox.
+    python: str = "python"
+    #: Which tools to bind.
+    tools: list[Literal["run_python", "run_shell"]] = Field(
+        default_factory=lambda: ["run_python"], min_length=1
+    )
+    #: ``none`` (default) or ``bridge``. A networked sandbox's calls are treated as writes.
+    network: Literal["none", "bridge"] = "none"
+    #: Wall-clock limit per call; the sandbox is killed past it.
+    timeout_s: float = Field(default=30.0, gt=0, le=600)
+    #: Memory limit (docker syntax, e.g. ``256m``, ``1g``).
+    memory: str = "256m"
+    #: CPU limit (fractional cores).
+    cpus: float = Field(default=1.0, gt=0)
+    #: Process-count limit (fork-bomb guard).
+    pids_limit: int = Field(default=64, gt=0)
+    #: Cap on each of stdout / stderr returned to the model.
+    max_output_bytes: int = Field(default=16_384, gt=0)
+
+    @field_validator("memory")
+    @classmethod
+    def _memory_parses(cls, value: str) -> str:
+        """Reject a memory limit docker would reject, at load time rather than first call."""
+        if not re.fullmatch(r"[0-9]+[bkmg]?", value.lower()):
+            raise ValueError(f"sandbox memory {value!r} must look like 256m, 1g or 1048576")
+        return value
+
+    @property
+    def memory_bytes(self) -> int:
+        """``memory`` in bytes (for backends that take a number, e.g. an rlimit)."""
+        value = self.memory.lower()
+        scale = {"b": 1, "k": 1 << 10, "m": 1 << 20, "g": 1 << 30}
+        if value[-1] in scale:
+            return int(value[:-1]) * scale[value[-1]]
+        return int(value)
 
 
 class McpServerSpec(BaseModel):
@@ -445,6 +505,8 @@ class AgentSpec(BaseModel):
     #: :class:`VoiceSpec`. Keys stay in the environment, so this block is safe to commit.
     voice: VoiceSpec | None = None
     durability: Literal["none", "checkpoint", "workflow"] = "none"
+    #: Where the agent's generated code runs (binds ``run_python``/``run_shell``). See ADR 0009.
+    sandbox: SandboxSpec | None = None
     # NOTE: the *runtime checkpoint-flush mode* (LangGraph's ``ainvoke(durability=…)``:
     # sync/async/exit) is deliberately NOT a spec field. It is an engine implementation
     # detail — a user declaring ``durability: checkpoint`` is asking for crash safety, not
@@ -476,6 +538,9 @@ class AgentSpec(BaseModel):
         - ``template: "autonomous"`` requires ``engine: "langgraph"`` — the
           autonomous single-agent archetype is a LangGraph-only template, so asking
           for it on another engine can never be satisfied.
+        - ``sandbox`` and ``members`` are mutually exclusive — a supervisor routes, it does not
+          execute code, so its sandbox would bind tools nothing calls. Each member that runs code
+          declares its own ``sandbox`` in its own spec.
         """
         if self.template is not None and self.code is not None:
             raise SpecError(
@@ -488,6 +553,12 @@ class AgentSpec(BaseModel):
                 f"template 'autonomous' is only available on engine 'langgraph', but "
                 f"spec {self.name!r} sets engine: {self.engine!r} — use "
                 f"engine: langgraph or a different template."
+            )
+        if self.sandbox is not None and self.members:
+            raise SpecError(
+                f"spec {self.name!r} declares both members and a sandbox — a supervisor routes and "
+                f"never executes code, so the sandbox would go unused. Declare `sandbox` on each "
+                f"member agent that runs code (a ref member's own YAML) instead."
             )
         return self
 
