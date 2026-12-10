@@ -86,6 +86,15 @@ def _create_tool_ledger_table(database_url: str) -> None:
     asyncio.run(create_ledger_table(database_url))
 
 
+def _create_memory_table(database_url: str) -> None:
+    """Create the pgvector extension and ``agent_memories`` table, idempotently."""
+    import asyncio
+
+    from agentship.memory.postgres import create_memory_table
+
+    asyncio.run(create_memory_table(database_url))
+
+
 #: Applied in ``version`` order by ``agentship db upgrade --allow-migrations``. Each entry is
 #: idempotent, so re-running the command is always safe.
 REGISTERED_MIGRATIONS: list[Migration] = [
@@ -98,5 +107,10 @@ REGISTERED_MIGRATIONS: list[Migration] = [
         version="0002_tool_idempotency_keys",
         description="Tool idempotency ledger (exactly-once side effects across a crash)",
         apply=_create_tool_ledger_table,
+    ),
+    Migration(
+        version="0003_agent_memories",
+        description="Long-term memory table with pgvector (needed by memory.store: postgres)",
+        apply=_create_memory_table,
     ),
 ]
