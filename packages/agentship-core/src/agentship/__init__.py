@@ -7,6 +7,7 @@ the identity backbone, the runtime, and the error taxonomy.
 
 from __future__ import annotations
 
+from .a2ui import A2UIMessage, emit_a2ui
 from .context import Caller, RunContext, RunMode, get_run_context
 from .engines.base import Engine, EngineCapabilities, Event, Result, ResumeToken
 from .errors import (
@@ -15,6 +16,7 @@ from .errors import (
     EngineNotFoundError,
     SpecError,
 )
+from .mcp_apps import MCPAppResource, emit_mcp_app
 from .middleware import Middleware
 from .primitives.model_router import (
     DefaultModelRouter,
@@ -26,6 +28,10 @@ from .spec import AgentSpec, MemberSpec, ModelParams, ObservabilitySpec, load_sp
 
 __all__ = [
     "AgentSpec",
+    "A2UIMessage",
+    "MCPAppResource",
+    "emit_a2ui",
+    "emit_mcp_app",
     "MemberSpec",
     "ModelParams",
     "ObservabilitySpec",

@@ -430,6 +430,8 @@ class AgentSpec(BaseModel):
     #: When true the agent asks to stream tokens; the capability gate rejects this
     #: at build time on an engine that does not declare streaming.
     streaming: bool = False
+    #: When true the agent may emit A2UI 1.0 UI surfaces out-of-band via ``emit_a2ui``.
+    a2ui: bool = False
     #: First-class declared structured-output target (DESIGN §13.11), a
     #: ``"module:Model"`` reference resolved when the structured-output middleware
     #: lands. The gate rejects it on an engine whose ``structured_output`` is

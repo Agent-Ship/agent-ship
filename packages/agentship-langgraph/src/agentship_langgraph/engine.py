@@ -357,11 +357,16 @@ class LangGraphEngine(Engine):
                 _engine_logger.debug("build path=default-graph model=%s", spec.model)
                 graph = self._build_graph(model)
         compiled = graph if isinstance(graph, CompiledStateGraph) else graph.compile()
+        from agentship.a2ui import A2UI_SYSTEM_PROMPT
         from agentship.skills import render_agent_prompt
 
         system_prompt = (
             None if prompt_owned_by_graph else render_agent_prompt(spec.prompt, spec.skills)
         )
+        if system_prompt is not None and spec.a2ui:
+            system_prompt = f"{system_prompt}\n\n{A2UI_SYSTEM_PROMPT}"
+        elif not prompt_owned_by_graph and spec.a2ui:
+            system_prompt = A2UI_SYSTEM_PROMPT
         return _CompiledAgent(
             compiled,
             system_prompt,
@@ -431,7 +436,7 @@ class LangGraphEngine(Engine):
             for ref in (spec.tools or [])
         ]
         if spec.mcp:
-            from .mcp import discover_mcp_tools_sync
+            from .mcp import discover_mcp_tools_sync, wrap_mcp_app_tool
 
             # Discovered one server at a time so each tool can be attributed to the server that
             # served it. That attribution is the whole point of `agentship.tool.mcp_server`: in a
@@ -445,7 +450,8 @@ class LangGraphEngine(Engine):
                 # indistinguishable to the agent, including when they fail.
                 for discovered in discover_mcp_tools_sync({server_name: server_spec}):
                     mcp_servers[discovered.name] = server_name
-                    tools.append(survive_tool_errors(discovered))
+                    wrapped = wrap_mcp_app_tool(discovered, server_spec, server_name=server_name)
+                    tools.append(survive_tool_errors(wrapped))
         if spec.allowed_tools is not None:
             allow = set(spec.allowed_tools)
             before = {t.name for t in tools}
@@ -457,6 +463,10 @@ class LangGraphEngine(Engine):
                     len(dropped),
                     ", ".join(sorted(dropped)),
                 )
+        if spec.a2ui:
+            from agentship.a2ui import build_emit_a2ui_tool
+
+            tools.append(to_langchain_tool(build_emit_a2ui_tool(), confirm_writes=False))
         return tools
 
     def _build_graph(self, model: BaseChatModel) -> Any:
@@ -788,7 +798,7 @@ class LangGraphEngine(Engine):
         async with open_turn_state(self._conninfo(), ctx) as saver:
             graph = self._with_checkpointer(compiled, saver)
             resuming = await self._has_history(saver, thread_id)
-            async for event in self._stream_graph(graph, compiled, text, thread_id, resuming):
+            async for event in self._stream_graph(graph, compiled, text, thread_id, resuming, ctx):
                 yield event
 
     async def amend_conversation(
@@ -833,7 +843,13 @@ class LangGraphEngine(Engine):
             return False
 
     async def _stream_graph(
-        self, graph: Any, compiled: _CompiledAgent, text: str, thread_id: str, resuming: bool
+        self,
+        graph: Any,
+        compiled: _CompiledAgent,
+        text: str,
+        thread_id: str,
+        resuming: bool,
+        ctx: RunContext,
     ) -> AsyncIterator[Event]:
         """Drive one streamed turn over ``graph``, already bound to a checkpointer."""
         # Two modes, because they carry different things: "messages" gives the model's
@@ -847,6 +863,8 @@ class LangGraphEngine(Engine):
         )
         streamed_content = False
         last_full_content: Any = None
+        a2ui_emitted = 0
+        mcp_apps_emitted = 0
         #: The pending interrupts, once the graph reports one. A streamed turn ends the same way
         #: whether it finished or paused — the events simply stop — so the difference has to be
         #: captured while it is being told to us.
@@ -888,6 +906,12 @@ class LangGraphEngine(Engine):
                                         "args": call.get("args") or {},
                                     },
                                 )
+                    while a2ui_emitted < len(ctx.a2ui_messages):
+                        yield Event(type="a2ui", data=ctx.a2ui_messages[a2ui_emitted])
+                        a2ui_emitted += 1
+                    while mcp_apps_emitted < len(ctx.mcp_apps):
+                        yield Event(type="mcp_app", data=ctx.mcp_apps[mcp_apps_emitted])
+                        mcp_apps_emitted += 1
                     continue
                 message, metadata = payload
                 # A supervisor's classify node emits the routing label, which is bookkeeping,
@@ -930,6 +954,12 @@ class LangGraphEngine(Engine):
             if models.is_provider_error(exc):
                 raise models.map_model_error(compiled.model_id, exc) from exc
             raise
+        while a2ui_emitted < len(ctx.a2ui_messages):
+            yield Event(type="a2ui", data=ctx.a2ui_messages[a2ui_emitted])
+            a2ui_emitted += 1
+        while mcp_apps_emitted < len(ctx.mcp_apps):
+            yield Event(type="mcp_app", data=ctx.mcp_apps[mcp_apps_emitted])
+            mcp_apps_emitted += 1
         if not streamed_content and last_full_content:
             yield Event(type="content", data=last_full_content)
         if interrupted:

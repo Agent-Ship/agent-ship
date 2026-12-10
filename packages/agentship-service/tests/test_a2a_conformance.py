@@ -94,3 +94,23 @@ def test_mtls_card_security_matches_a2a_schema() -> None:
     card = build_agent_card(_SPEC, _CAPS, base_url="https://host", security=["mtls"])
     parsed = a2a_types.AgentCard.model_validate(_wire(card))
     assert parsed.security_schemes["mtls"].root.type == "mutualTLS"
+
+
+def test_a2ui_card_extension_and_data_parts_match_a2a_schema() -> None:
+    """A2UI extension on AgentCard and DataPart in Message/TaskStatusUpdate validate."""
+    from agentship.a2ui import A2UI_A2A_EXTENSION_URI, A2UI_MIME_TYPE
+
+    ui_spec = AgentSpec(name="ui-demo", prompt="UI agent.", a2ui=True)
+    card = build_agent_card(ui_spec, _CAPS, base_url="https://host")
+    parsed_card = a2a_types.AgentCard.model_validate(_wire(card))
+    assert parsed_card.capabilities.extensions
+    assert parsed_card.capabilities.extensions[0].uri == A2UI_A2A_EXTENSION_URI
+
+    surface = {"version": "1.0", "createSurface": {"surfaceId": "s1"}}
+    msg = result_message("Opened form.", a2ui=[surface])
+    parsed_msg = a2a_types.Message.model_validate(msg)
+    assert len(parsed_msg.parts) == 2
+    assert parsed_msg.parts[1].root.metadata == {"mimeType": A2UI_MIME_TYPE}
+
+    upd = status_update("task-1", "ctx-1", state="working", a2ui=surface)
+    a2a_types.TaskStatusUpdateEvent.model_validate(upd)

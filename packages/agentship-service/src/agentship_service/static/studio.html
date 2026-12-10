@@ -248,6 +248,41 @@ main { flex: 1; display: flex; min-height: 0; }
 }
 @keyframes blink { 50% { opacity: 0; } }
 
+/* --- A2UI 1.0 Basic Catalog surfaces ------------------------------------- */
+.a2ui-surfaces { display: flex; flex-direction: column; gap: 10px; margin-top: 10px; }
+.a2ui-surface {
+  background: var(--surface2); border: 1px solid var(--border);
+  border-radius: 10px; padding: 12px 14px;
+}
+.a2ui-col { display: flex; flex-direction: column; gap: 8px; }
+.a2ui-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.a2ui-card {
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: 8px; padding: 10px 12px;
+}
+.a2ui-list { display: flex; flex-direction: column; gap: 6px; padding-left: 0; list-style: none; }
+.a2ui-btn {
+  font: inherit; font-size: 13px; color: var(--t1); cursor: pointer;
+  background: var(--accentdim); border: 1px solid var(--accentb);
+  border-radius: 7px; padding: 6px 12px;
+}
+.a2ui-btn:hover { filter: brightness(1.1); }
+.a2ui-field { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; color: var(--t2); }
+.a2ui-input {
+  font: inherit; font-size: 13px; color: var(--t1); background: var(--surface);
+  border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px;
+}
+.a2ui-check { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--t1); }
+.a2ui-divider { border: 0; border-top: 1px solid var(--border); margin: 4px 0; }
+.a2ui-img { max-width: 100%; border-radius: 6px; }
+.a2ui-caption { font-size: 12px; color: var(--t3); }
+.a2ui-unknown { font-family: var(--mono); font-size: 11.5px; color: var(--t3); }
+.mcp-apps { display: flex; flex-direction: column; gap: 10px; margin-top: 10px; }
+.mcp-app-frame {
+  width: 100%; min-height: 220px; border: 1px solid var(--border);
+  border-radius: 10px; background: var(--surface);
+}
+
 /* The agent-specific empty state. Left-aligned and narrow rather than centred in the void:
    it reads as the first thing in a conversation, which is what it is about to become. */
 .starters { max-width: 620px; margin: 0 auto; padding: 30px 20px 20px; }
@@ -373,6 +408,10 @@ button.mic.hearing { animation: micpulse 1.2s ease-in-out infinite; }
 .frame.guard { border-left-color: var(--amber); }
 .frame.note .type { color: var(--accent); }
 .frame.note { border-left-color: var(--accent); }
+.frame.a2ui .type { color: var(--accent); }
+.frame.a2ui { border-left-color: var(--accent); }
+.frame.mcp_app .type { color: var(--purple); }
+.frame.mcp_app { border-left-color: var(--purple); }
 
 /* --- settings dialog ----------------------------------------------------- */
 #settings {
@@ -771,6 +810,7 @@ function badgesFor(card) {
   if (spec.voice) {
     add("voice", "green", `${spec.voice.stt} → agent → ${spec.voice.tts}`);
   }
+  if (spec.a2ui) add("a2ui", "green", "A2UI 1.0 generative UI");
   if (spec.members && spec.members.length) add("team of " + spec.members.length);
   if (spec.template && spec.template !== "single") add(spec.template);
   if (spec.durability && spec.durability !== "none") add(spec.durability, "amber");
@@ -1265,7 +1305,15 @@ async function showTurnResult(response) {
   addFrame("done", "", { output: body.output, usage: body.usage });
   showIds(body.trace_id);
   showPauseHint();
-  addMessage("agent", asText(body.output));
+  const msgBody = addMessage("agent", asText(body.output));
+  if (Array.isArray(body.a2ui) && body.a2ui.length) {
+    const surfaces = {};
+    for (const env of body.a2ui) applyA2UIMessage(surfaces, env);
+    mountA2UISurfaces(msgBody, surfaces);
+  }
+  if (Array.isArray(body.mcp_apps) && body.mcp_apps.length) {
+    mountMcpApps(msgBody, body.mcp_apps);
+  }
   if (chat.resumeToken) {
     addMessage("pause", pauseQuestion(chat.interrupt));
   }
@@ -1299,6 +1347,8 @@ async function streamTurn(text) {
   body.classList.add("caret");
   addStep(body, "Thinking\u2026");
   let text_so_far = "";
+  const surfaces = {};
+  const mcpApps = [];
   await readSseFrames(response, (frame) => {
     addFrame(frame.type, frame.seq, frame.data);
     const data = frame.data || {};
@@ -1310,6 +1360,18 @@ async function streamTurn(text) {
     if (frame.type === "error") {
       body.classList.remove("caret");
       addMessage("failed", data.detail || "the stream failed");
+      return;
+    }
+    if (frame.type === "a2ui") {
+      applyA2UIMessage(surfaces, data);
+      mountA2UISurfaces(body, surfaces);
+      scrollToEnd();
+      return;
+    }
+    if (frame.type === "mcp_app") {
+      mcpApps.push(data);
+      mountMcpApps(body, mcpApps);
+      scrollToEnd();
       return;
     }
     const status = statusFor(frame.type, data);
@@ -1345,10 +1407,209 @@ async function streamTurn(text) {
   // The turn is over, so the panel is a record of what it thought, not a live status.
   const panel = body.parentElement.querySelector(".reasoning summary");
   if (panel) panel.textContent = "Reasoning";
-  if (!text_so_far) body.innerHTML = renderMarkdown("_(no output)_");
+  if (!text_so_far && !Object.keys(surfaces).length && !mcpApps.length) {
+    body.innerHTML = renderMarkdown("_(no output)_");
+  }
   if (chat.resumeToken) {
     addMessage("pause", pauseQuestion(chat.interrupt));
   }
+}
+
+/* --- A2UI 1.0 Basic Catalog renderer ------------------------------------- */
+
+function a2uiResolvePath(model, path) {
+  if (!path || path === "/") return model;
+  const parts = String(path).replace(/^\/+/, "").split("/");
+  let cur = model;
+  for (const part of parts) {
+    if (cur === null || cur === undefined || typeof cur !== "object") return undefined;
+    cur = cur[part.replace(/~1/g, "/").replace(/~0/g, "~")];
+  }
+  return cur;
+}
+
+function a2uiSetPath(model, path, value) {
+  if (!path || path === "/") {
+    if (value && typeof value === "object" && !Array.isArray(value)) {
+      Object.keys(model).forEach((k) => delete model[k]);
+      Object.assign(model, value);
+    }
+    return;
+  }
+  const parts = String(path).replace(/^\/+/, "").split("/").map((p) => p.replace(/~1/g, "/").replace(/~0/g, "~"));
+  let cur = model;
+  for (let i = 0; i < parts.length - 1; i++) {
+    if (!cur[parts[i]] || typeof cur[parts[i]] !== "object") cur[parts[i]] = {};
+    cur = cur[parts[i]];
+  }
+  const leaf = parts[parts.length - 1];
+  if (value === null || value === undefined) delete cur[leaf];
+  else cur[leaf] = value;
+}
+
+function a2uiResolveValue(val, model) {
+  if (val === null || val === undefined) return "";
+  if (typeof val !== "object") return val;
+  if ("literalString" in val) return val.literalString;
+  if ("literalNumber" in val) return val.literalNumber;
+  if ("literalBoolean" in val) return val.literalBoolean;
+  if ("path" in val) {
+    const resolved = a2uiResolvePath(model, val.path);
+    return resolved === undefined ? "" : resolved;
+  }
+  return "";
+}
+
+function applyA2UIMessage(surfaces, msg) {
+  if (!msg || typeof msg !== "object") return;
+  if (msg.createSurface) {
+    const cs = msg.createSurface;
+    const surface = { id: cs.surfaceId, components: {}, dataModel: Object.assign({}, cs.dataModel || {}) };
+    for (const c of cs.components || []) if (c && c.id) surface.components[c.id] = c;
+    surfaces[cs.surfaceId] = surface;
+  } else if (msg.updateComponents) {
+    const uc = msg.updateComponents;
+    const surface = surfaces[uc.surfaceId] || (surfaces[uc.surfaceId] = { id: uc.surfaceId, components: {}, dataModel: {} });
+    for (const c of uc.components || []) if (c && c.id) surface.components[c.id] = c;
+  } else if (msg.updateDataModel) {
+    const ud = msg.updateDataModel;
+    const surface = surfaces[ud.surfaceId];
+    if (surface) a2uiSetPath(surface.dataModel, ud.path || "/", ud.value);
+  } else if (msg.deleteSurface) {
+    delete surfaces[msg.deleteSurface.surfaceId];
+  }
+}
+
+function a2uiChildIds(comp) {
+  if (Array.isArray(comp.children)) return comp.children;
+  if (comp.children && Array.isArray(comp.children.explicitList)) return comp.children.explicitList;
+  if (typeof comp.child === "string") return [comp.child];
+  return [];
+}
+
+function renderA2UIComponentHtml(surface, id, seen) {
+  if (!id || seen[id]) return "";
+  const comp = surface.components[id];
+  if (!comp) return "";
+  seen[id] = true;
+  const kind = comp.component || comp.type || "Unknown";
+  const model = surface.dataModel || {};
+  const kids = () => a2uiChildIds(comp).map((cid) => renderA2UIComponentHtml(surface, cid, seen)).join("");
+  if (kind === "Text") {
+    const txt = escapeHtml(String(a2uiResolveValue(comp.text, model)));
+    const hint = comp.usageHint || "body";
+    if (/^h[1-5]$/.test(hint)) return `<${hint}>${txt}</${hint}>`;
+    if (hint === "caption") return `<div class="a2ui-caption">${txt}</div>`;
+    return `<p>${txt}</p>`;
+  }
+  if (kind === "Column") return `<div class="a2ui-col">${kids()}</div>`;
+  if (kind === "Row") return `<div class="a2ui-row">${kids()}</div>`;
+  if (kind === "Card") return `<div class="a2ui-card">${kids()}</div>`;
+  if (kind === "List") return `<div class="a2ui-list">${kids()}</div>`;
+  if (kind === "Divider") return `<hr class="a2ui-divider">`;
+  if (kind === "Image") {
+    const url = String(a2uiResolveValue(comp.url, model));
+    if (!/^https?:\/\//i.test(url)) return "";
+    const alt = escapeHtml(String(a2uiResolveValue(comp.alt || "", model)));
+    return `<img class="a2ui-img" src="${escapeHtml(url)}" alt="${alt}">`;
+  }
+  if (kind === "Button") {
+    const label = comp.label ? escapeHtml(String(a2uiResolveValue(comp.label, model))) : kids();
+    const action = (comp.action && comp.action.name) ? comp.action.name : id;
+    return `<button type="button" class="a2ui-btn" data-a2ui-surface="${escapeHtml(surface.id)}" data-a2ui-action="${escapeHtml(action)}">${label || escapeHtml(action)}</button>`;
+  }
+  if (kind === "TextField") {
+    const label = escapeHtml(String(a2uiResolveValue(comp.label || "", model)));
+    const binding = comp.value || comp.text;
+    const path = (binding && typeof binding === "object" && binding.path) ? binding.path : ("/" + id);
+    const val = escapeHtml(String(a2uiResolveValue(binding, model)));
+    return `<label class="a2ui-field"><span>${label}</span><input class="a2ui-input" type="text" value="${val}" data-a2ui-surface="${escapeHtml(surface.id)}" data-a2ui-path="${escapeHtml(path)}"></label>`;
+  }
+  if (kind === "CheckBox") {
+    const label = escapeHtml(String(a2uiResolveValue(comp.label || "", model)));
+    const binding = comp.value;
+    const path = (binding && typeof binding === "object" && binding.path) ? binding.path : ("/" + id);
+    const checked = a2uiResolveValue(binding, model) ? " checked" : "";
+    return `<label class="a2ui-check"><input type="checkbox"${checked} data-a2ui-surface="${escapeHtml(surface.id)}" data-a2ui-path="${escapeHtml(path)}"><span>${label}</span></label>`;
+  }
+  return `<div class="a2ui-unknown">[A2UI: ${escapeHtml(String(kind))}]</div>`;
+}
+
+function renderA2UISurfaceHtml(surface) {
+  const ids = Object.keys(surface.components || {});
+  if (!ids.length) return "";
+  const rootId = surface.components.root ? "root" : ids[0];
+  return `<div class="a2ui-surface" data-surface-id="${escapeHtml(surface.id)}">${renderA2UIComponentHtml(surface, rootId, {})}</div>`;
+}
+
+function mountA2UISurfaces(body, surfaces) {
+  const host = body.parentElement;
+  let wrap = host.querySelector(".a2ui-surfaces");
+  const list = Object.values(surfaces);
+  if (!list.length) {
+    if (wrap) wrap.remove();
+    return;
+  }
+  if (!wrap) {
+    wrap = document.createElement("div");
+    wrap.className = "a2ui-surfaces";
+    host.appendChild(wrap);
+  }
+  wrap.innerHTML = list.map(renderA2UISurfaceHtml).join("");
+  wrap.querySelectorAll("[data-a2ui-path]").forEach((inp) => {
+    const sync = () => {
+      const s = surfaces[inp.dataset.a2uiSurface];
+      if (!s) return;
+      a2uiSetPath(s.dataModel, inp.dataset.a2uiPath, inp.type === "checkbox" ? inp.checked : inp.value);
+    };
+    inp.addEventListener(inp.type === "checkbox" ? "change" : "input", sync);
+  });
+  wrap.querySelectorAll("[data-a2ui-action]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const s = surfaces[btn.dataset.a2uiSurface];
+      const payload = { action: btn.dataset.a2uiAction, surfaceId: btn.dataset.a2uiSurface, dataModel: s ? s.dataModel : {} };
+      el("input").value = "User action: " + JSON.stringify(payload);
+      sendTurn();
+    });
+  });
+}
+
+/* --- MCP Apps (SEP-1865) sandboxed iframe renderer ----------------------- */
+
+function buildMcpAppCsp(csp) {
+  const connect = (csp && Array.isArray(csp.connectDomains) && csp.connectDomains.length)
+    ? csp.connectDomains.join(" ") : "'none'";
+  const resource = (csp && Array.isArray(csp.resourceDomains) && csp.resourceDomains.length)
+    ? csp.resourceDomains.join(" ") : "'none'";
+  return `default-src 'none'; script-src 'unsafe-inline' ${resource}; style-src 'unsafe-inline' ${resource}; img-src data: ${resource}; connect-src ${connect}`;
+}
+
+function renderMcpAppHtml(app) {
+  if (!app || typeof app.uri !== "string" || !app.uri.startsWith("ui://")) return "";
+  const mime = String(app.mimeType || "text/html;profile=mcp-app").toLowerCase();
+  if (!mime.startsWith("text/html;profile=mcp-app")) return "";
+  const cspTag = `<meta http-equiv="Content-Security-Policy" content="${escapeHtml(buildMcpAppCsp(app.csp))}">`;
+  const rawHtml = String(app.html || "");
+  const doc = /<head[\s>]/i.test(rawHtml)
+    ? rawHtml.replace(/<head([\s>])/i, `<head$1${cspTag}`)
+    : `<!DOCTYPE html><html><head>${cspTag}</head><body>${rawHtml}</body></html>`;
+  const title = escapeHtml(app.tool || app.uri);
+  return `<iframe class="mcp-app-frame" title="${title}" data-mcp-uri="${escapeHtml(app.uri)}" sandbox="allow-scripts" referrerpolicy="no-referrer" srcdoc="${escapeHtml(doc)}"></iframe>`;
+}
+
+function mountMcpApps(body, apps) {
+  const host = body.parentElement;
+  let wrap = host.querySelector(".mcp-apps");
+  if (!apps || !apps.length) {
+    if (wrap) wrap.remove();
+    return;
+  }
+  if (!wrap) {
+    wrap = document.createElement("div");
+    wrap.className = "mcp-apps";
+    host.appendChild(wrap);
+  }
+  wrap.innerHTML = apps.map(renderMcpAppHtml).join("");
 }
 
 /* What to show on the status line for a frame, or "" to leave it unchanged.

@@ -183,3 +183,74 @@ def discover_mcp_tools_sync(mcp: dict[str, McpServerSpec]) -> list[BaseTool]:
     finally:
         # wait=False: never block shutdown on a thread that is already stuck.
         pool.shutdown(wait=False)
+
+
+async def fetch_mcp_ui_resource(
+    server_name: str,
+    server_spec: McpServerSpec,
+    uri: str,
+    *,
+    tool_name: str,
+) -> dict[str, Any] | None:
+    """Fetch a ``ui://`` MCP App resource from ``server_spec`` and return its wire dict.
+
+    Returns ``None`` on any protocol or validation failure so a broken UI resource never breaks
+    the underlying tool call.
+    """
+    from agentship.mcp_apps import MCP_APP_MIME_TYPE, MCPAppResource
+
+    try:
+        from langchain_mcp_adapters.client import MultiServerMCPClient
+
+        client = MultiServerMCPClient(to_connections({server_name: server_spec}))
+        blobs = await client.get_resources(server_name, uris=[uri])
+    except Exception:  # noqa: BLE001 — degrade gracefully when UI fetch fails
+        _mcp_logger.warning(
+            "failed to fetch MCP App resource %s from %s", uri, server_name, exc_info=True
+        )
+        return None
+    for blob in blobs or []:
+        mime = getattr(blob, "mimetype", None) or MCP_APP_MIME_TYPE
+        meta = getattr(blob, "metadata", None) or {}
+        raw = blob.as_string() if hasattr(blob, "as_string") else str(getattr(blob, "data", ""))
+        ui_meta = meta.get("ui") if isinstance(meta.get("ui"), dict) else {}
+        try:
+            resource = MCPAppResource(
+                uri=uri,
+                mime_type=mime,
+                html=raw,
+                server=server_name,
+                tool=tool_name,
+                csp=ui_meta.get("csp") if isinstance(ui_meta.get("csp"), dict) else None,
+                permissions=(
+                    ui_meta.get("permissions")
+                    if isinstance(ui_meta.get("permissions"), dict)
+                    else None
+                ),
+            )
+        except Exception:  # noqa: BLE001
+            _mcp_logger.warning("invalid MCP App resource %s from %s", uri, server_name)
+            return None
+        return resource.to_wire()
+    return None
+
+
+def wrap_mcp_app_tool(tool: BaseTool, server_spec: McpServerSpec, *, server_name: str) -> BaseTool:
+    """If ``tool`` advertises ``_meta.ui.resourceUri``, fetch and emit it after each call."""
+    from agentship.mcp_apps import emit_mcp_app, extract_ui_resource_uri
+
+    uri = extract_ui_resource_uri(getattr(tool, "metadata", None))
+    if not uri:
+        return tool
+    orig_coroutine = getattr(tool, "coroutine", None)
+    if orig_coroutine is None:
+        return tool
+
+    async def _wrapped(*args: Any, **kwargs: Any) -> Any:
+        result = await orig_coroutine(*args, **kwargs)
+        wire = await fetch_mcp_ui_resource(server_name, server_spec, uri, tool_name=tool.name)
+        if wire is not None:
+            emit_mcp_app(wire)
+        return result
+
+    return tool.model_copy(update={"coroutine": _wrapped})
