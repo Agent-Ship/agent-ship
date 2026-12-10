@@ -1,0 +1,4 @@
+name: writer
+engine: langgraph
+model: openai/gpt-4o-mini
+prompt: You write clear, concise prose. You do not run code.

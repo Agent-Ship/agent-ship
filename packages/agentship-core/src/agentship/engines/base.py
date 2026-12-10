@@ -74,6 +74,8 @@ class EngineCapabilities(BaseModel):
     live_bidi: bool = False
     #: Whether the engine can coordinate a multi-agent team (members).
     multi_agent: bool = False
+    #: Whether the engine binds a ``sandbox:`` block's tools (code runs in the sandbox).
+    sandbox: bool = False
 
     def assert_supports(self, cap: str, value: object = True) -> None:
         """Raise :class:`CapabilityError` unless this engine declares ``cap == value``.
@@ -99,6 +101,7 @@ class EngineCapabilities(BaseModel):
         - ``streaming`` → ``streaming``
         - ``output_schema`` (a declared schema) → ``structured_output != "none"``
         - ``members`` (a declared team) → ``multi_agent``
+        - ``sandbox`` (a declared block) → ``sandbox``
         - ``durability`` (other than ``"none"``) → the engine's ``durability`` must **match**
           the requested mode (a ``checkpoint`` spec needs a ``checkpoint`` engine, a
           ``workflow`` spec a ``workflow`` engine — they select different resume methods)
@@ -126,6 +129,12 @@ class EngineCapabilities(BaseModel):
                 f"engine {spec.engine!r} does not support tool calling, but the spec declares "
                 f"tools/MCP servers — use a tool-calling engine or remove the `tools`/`mcp` "
                 f"fields so they are not silently dropped"
+            )
+        if spec.sandbox is not None and not self.sandbox:
+            raise CapabilityError(
+                f"engine {spec.engine!r} cannot run code in a sandbox, but the spec declares a "
+                f"`sandbox` block — use a sandbox-capable engine or remove the field so generated "
+                f"code is never silently left without its sandbox"
             )
         if spec.durability != "none" and spec.durability != self.durability:
             engine_mode = (

@@ -11,10 +11,11 @@ from __future__ import annotations
 
 import importlib
 import importlib.util
+import re
 import sys
 from collections.abc import Callable
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal, get_args
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
@@ -141,6 +142,47 @@ class MemberSpec(BaseModel):
                 f"inline prompt, or a networked a2a block — but sets more than one. Choose one."
             )
         return self
+
+
+#: Sandbox isolation levels, weakest first: process < container < gvisor < microvm.
+IsolationLevel = Literal["process", "container", "gvisor", "microvm"]
+ISOLATION_LEVELS: tuple[str, ...] = get_args(IsolationLevel)
+
+
+class SandboxSpec(BaseModel):
+    """The ``sandbox:`` block: where the agent's generated code runs, never its own process.
+
+    ``runner`` is any ``agentship.sandbox_runners`` plugin; weaker isolation fails the build."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    runner: str = "docker"
+    isolation: IsolationLevel = "gvisor"
+    tools: list[Literal["run_python", "run_shell"]] = Field(
+        default_factory=lambda: ["run_python"], min_length=1
+    )
+    #: ``bridge`` lets code reach the network, so its calls count as writes.
+    network: Literal["none", "bridge"] = "none"
+    timeout_s: float = Field(default=30.0, gt=0, le=600)
+    memory: str = "256m"
+    max_output_bytes: int = Field(default=16_384, gt=0)
+    #: Runner-specific settings (e.g. docker ``image``), validated by the runner itself.
+    options: dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator("memory")
+    @classmethod
+    def _memory_parses(cls, value: str) -> str:
+        if not re.fullmatch(r"[0-9]+[bkmg]?", value.lower()):
+            raise ValueError(f"sandbox memory {value!r} must look like 256m, 1g or 1048576")
+        return value
+
+    @property
+    def memory_bytes(self) -> int:
+        value = self.memory.lower()
+        scale = {"b": 1, "k": 1 << 10, "m": 1 << 20, "g": 1 << 30}
+        if value[-1] in scale:
+            return int(value[:-1]) * scale[value[-1]]
+        return int(value)
 
 
 class McpServerSpec(BaseModel):
@@ -445,6 +487,8 @@ class AgentSpec(BaseModel):
     #: :class:`VoiceSpec`. Keys stay in the environment, so this block is safe to commit.
     voice: VoiceSpec | None = None
     durability: Literal["none", "checkpoint", "workflow"] = "none"
+    #: Where the agent's generated code runs (binds ``run_python``/``run_shell``).
+    sandbox: SandboxSpec | None = None
     # NOTE: the *runtime checkpoint-flush mode* (LangGraph's ``ainvoke(durability=…)``:
     # sync/async/exit) is deliberately NOT a spec field. It is an engine implementation
     # detail — a user declaring ``durability: checkpoint`` is asking for crash safety, not
@@ -476,6 +520,8 @@ class AgentSpec(BaseModel):
         - ``template: "autonomous"`` requires ``engine: "langgraph"`` — the
           autonomous single-agent archetype is a LangGraph-only template, so asking
           for it on another engine can never be satisfied.
+        - ``sandbox`` and ``members`` are mutually exclusive: a supervisor only routes, so each
+          member that runs code declares its own ``sandbox``.
         """
         if self.template is not None and self.code is not None:
             raise SpecError(
@@ -488,6 +534,12 @@ class AgentSpec(BaseModel):
                 f"template 'autonomous' is only available on engine 'langgraph', but "
                 f"spec {self.name!r} sets engine: {self.engine!r} — use "
                 f"engine: langgraph or a different template."
+            )
+        if self.sandbox is not None and self.members:
+            raise SpecError(
+                f"spec {self.name!r} declares both members and a sandbox — a supervisor routes and "
+                f"never executes code, so the sandbox would go unused. Declare `sandbox` on each "
+                f"member agent that runs code (a ref member's own YAML) instead."
             )
         return self
 

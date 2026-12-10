@@ -182,7 +182,7 @@ no key, which is why the conformance matrix can tell a capability an engine *dec
 it actually *has*.
 
 **Not in this picture, because it is not built yet:** long-term memory, guardrails/PII,
-sandboxing, evals, and the ADK / Pydantic AI adapters. See [Status](#status).
+Kubernetes sandboxes, evals, and the ADK / Pydantic AI adapters. See [Status](#status).
 
 ---
 
@@ -251,6 +251,7 @@ Several distributions, released together, one version. Install only what you nee
 | [`agentship-observability`](https://pypi.org/project/agentship-observability/) | The OpenTelemetry pipeline and its exporters |
 | [`agentship-cli`](https://pypi.org/project/agentship-cli/) | `agentship run`, `serve`, `verify`, `doctor`, `init` |
 | `agentship-voice` | The same agent over a live audio stream (Pipecat or LiveKit); first published with `0.0.3` |
+| `agentship-sandbox` | Runs an agent's generated code in an isolated runner (Docker + gVisor, or any `agentship.sandbox_runners` plugin) |
 
 `agentship-core` imports no vendor library. That is what keeps the seams honest: the engine
 can be replaced without touching the kernel, and a conformance matrix fails the build if an
@@ -309,8 +310,8 @@ to you (`agentship-sdk==0.0.4`, the latest on PyPI). See
 > `0.0.1`, so a plain `pip install` gets the working one.
 
 **What is built** is the diagram above: the spec, the kernel and its seams, two engines, the
-`/v1` service, the CLI, OpenTelemetry tracing, and voice. **What is not built yet:** long-term
-memory, guardrails/PII, sandboxing, evals, and the ADK / Pydantic AI adapters. The JOSS
+`/v1` service, the CLI, OpenTelemetry tracing, voice, and sandboxed code execution (Docker +
+gVisor). **What is not built yet:** long-term memory, guardrails/PII, Kubernetes sandboxes, evals, and the ADK / Pydantic AI adapters. The JOSS
 figures in [`figures/`](figures/) show the full intended system, not today's tree.
 
 Rebuilt foundation-first: one thin working slice per phase, with tests and a runnable demo

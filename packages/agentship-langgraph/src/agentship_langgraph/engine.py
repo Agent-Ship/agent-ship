@@ -279,6 +279,7 @@ class LangGraphEngine(Engine):
         multi_agent=True,
         tool_calling=True,
         hitl="interrupt",
+        sandbox=True,
     )
 
     def build(self, spec: AgentSpec, authored: object = None) -> _CompiledAgent:
@@ -418,6 +419,9 @@ class LangGraphEngine(Engine):
         appended — an MCP tool and a native tool are indistinguishable to the graph. Finally, when
         ``spec.allowed_tools`` is set, the combined list is filtered to those names (the guard
         against many MCP servers flooding the model with tools).
+
+        A ``spec.sandbox`` block adds ``run_python`` / ``run_shell`` tools that run in the agent's
+        own sandbox, built and isolation-checked here at build time.
         """
         from agentship.tools import resolve_tool
 
@@ -430,6 +434,14 @@ class LangGraphEngine(Engine):
             to_langchain_tool(resolve_tool(ref), confirm_writes=confirm)
             for ref in (spec.tools or [])
         ]
+        if spec.sandbox is not None:
+            from agentship.sandbox import sandbox_tools
+
+            # One runner per agent, so team members never share an execution environment.
+            tools += [
+                to_langchain_tool(tool, confirm_writes=confirm)
+                for tool in sandbox_tools(spec.sandbox, agent=spec.name)
+            ]
         if spec.mcp:
             from .mcp import discover_mcp_tools_sync
 
