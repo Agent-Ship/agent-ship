@@ -15,6 +15,7 @@ from .errors import (
     EngineNotFoundError,
     SpecError,
 )
+from .memory import MEMORY_STORES, resolve_memory_store
 from .middleware import Middleware
 from .primitives.model_router import (
     DefaultModelRouter,
@@ -24,20 +25,26 @@ from .primitives.model_router import (
 from .runtime import RunnableAgent, build_agent
 from .spec import (
     AgentSpec,
+    LongTermMemorySpec,
     MemberSpec,
     MemorySpec,
     ModelParams,
     ObservabilitySpec,
+    ShortTermMemorySpec,
     load_spec,
     resolve_code,
 )
 
 __all__ = [
     "AgentSpec",
+    "LongTermMemorySpec",
     "MemberSpec",
     "MemorySpec",
     "ModelParams",
     "ObservabilitySpec",
+    "ShortTermMemorySpec",
+    "MEMORY_STORES",
+    "resolve_memory_store",
     "load_spec",
     "resolve_code",
     "Caller",

@@ -87,10 +87,10 @@ def _create_tool_ledger_table(database_url: str) -> None:
 
 
 def _create_memory_table(database_url: str) -> None:
-    """Create the pgvector extension and ``agent_memories`` table, idempotently."""
+    """Create the ``agent_memories`` table (with pgvector when available), idempotently."""
     import asyncio
 
-    from agentship.memory.postgres import create_memory_table
+    from agentship_memory.stores.postgres import create_memory_table
 
     asyncio.run(create_memory_table(database_url))
 

@@ -1,35 +1,24 @@
-"""Self-hosted Postgres + pgvector backing store for :class:`~agentship.memory.Memory`.
-
-Persists cross-session memories in ``agent_memories`` alongside checkpoints and the tool ledger
-(``AGENT_SESSION_STORE_URI``). ``psycopg`` is imported lazily so a bare install without the
-``[postgres]`` extra keeps working. No external ``pgvector`` Python package is required: vectors
-are passed as pgvector text literals cast with ``%s::vector``.
-
-Table creation is gated behind ``agentship db upgrade --allow-migrations`` (migration
-``0003_agent_memories``), never run silently on boot.
-"""
+"""Self-hosted Postgres + pgvector :class:`LongTermMemory` store."""
 
 from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
-from ..errors import AgentShipError
-from .port import (
-    IN_MEMORY_STORE,
+from agentship.errors import AgentShipError
+
+from ..contracts import (
     Embedder,
-    Memory,
+    MemoryCapabilities,
     MemoryRecord,
     MemoryScope,
-    _validate_scope,
-    get_memory,
+    coerce_record,
 )
 
 if TYPE_CHECKING:
+    from agentship.spec import LongTermMemorySpec
     from psycopg import AsyncConnection
 
 MEMORY_TABLE = "agent_memories"
@@ -40,13 +29,13 @@ _NOT_MIGRATED = (
 )
 
 _SELECT_COLS = (
-    "id, tenant_id, user_id, content, kind, key, metadata, "
+    "id, tenant_id, user_id, agent_id, session_id, content, kind, key, metadata, "
     "recorded_at, valid_from, valid_to, supersedes, status"
 )
 
 
 def memory_ddl(dimensions: int = 1536, *, pgvector: bool = True) -> tuple[str, ...]:
-    """Return idempotent DDL statements for ``agent_memories`` (with pgvector when available)."""
+    """Return idempotent DDL statements for ``agent_memories`` (pgvector when available)."""
     if dimensions < 1:
         raise ValueError(f"embedding dimensions must be >= 1, got {dimensions}")
     embed_col = f"vector({dimensions})" if pgvector else "double precision[]"
@@ -54,7 +43,8 @@ def memory_ddl(dimensions: int = 1536, *, pgvector: bool = True) -> tuple[str, .
     table = (
         f"CREATE TABLE IF NOT EXISTS {MEMORY_TABLE} ("
         "id text PRIMARY KEY, tenant_id text NOT NULL, user_id text NOT NULL, "
-        "content text NOT NULL, kind text NOT NULL DEFAULT 'fact', key text, "
+        "agent_id text, session_id text, content text NOT NULL, "
+        "kind text NOT NULL DEFAULT 'fact', key text, "
         f"metadata jsonb NOT NULL DEFAULT '{{}}'::jsonb, embedding {embed_col}, "
         "recorded_at timestamptz NOT NULL DEFAULT now(), valid_from timestamptz, "
         "valid_to timestamptz, supersedes text, status text NOT NULL DEFAULT 'active' "
@@ -77,28 +67,44 @@ def _format_vector(vec: list[float] | None) -> str | None:
 
 
 def _row_to_record(row: tuple[Any, ...]) -> MemoryRecord:
-    meta = row[6]
-    if isinstance(meta, str):
-        meta = json.loads(meta)
+    meta = json.loads(row[8]) if isinstance(row[8], str) else (row[8] or {})
     return MemoryRecord(
         id=row[0],
         tenant_id=row[1],
         user_id=row[2],
-        content=row[3],
-        kind=row[4],
-        key=row[5],
-        metadata=meta or {},
-        recorded_at=row[7],
-        valid_from=row[8],
-        valid_to=row[9],
-        supersedes=row[10],
-        status=row[11],
-        score=float(row[12]) if len(row) > 12 and row[12] is not None else None,
+        agent_id=row[3],
+        session_id=row[4],
+        content=row[5],
+        kind=row[6],
+        key=row[7],
+        metadata=meta,
+        recorded_at=row[9],
+        valid_from=row[10],
+        valid_to=row[11],
+        supersedes=row[12],
+        status=row[13],
+        score=float(row[14]) if len(row) > 14 and row[14] is not None else None,
     )
 
 
+def _scope_where(scope: MemoryScope) -> tuple[list[str], list[Any]]:
+    clauses = ["tenant_id = %s", "user_id = %s"]
+    params: list[Any] = [scope.tenant_id, scope.user_id]
+    if scope.agent_id is not None:
+        clauses.append("agent_id = %s")
+        params.append(scope.agent_id)
+    return clauses, params
+
+
 class PostgresMemoryStore:
-    """Self-hosted :class:`Memory` implementation over Postgres + pgvector."""
+    """Self-hosted :class:`LongTermMemory` backed by Postgres + pgvector (or FTS fallback)."""
+
+    capabilities = MemoryCapabilities(
+        vector_search=True,
+        built_in_extraction=False,
+        bitemporal=True,
+        history=False,
+    )
 
     def __init__(
         self,
@@ -112,6 +118,22 @@ class PostgresMemoryStore:
         self._conn: AsyncConnection | None = connection
         self._owns_conn = connection is None
         self._connecting = asyncio.Lock()
+
+    @classmethod
+    def from_spec(
+        cls,
+        spec: LongTermMemorySpec,
+        *,
+        conninfo: str | None = None,
+        embedder: Embedder | None = None,
+    ) -> PostgresMemoryStore:
+        """Instantiate from ``spec`` using ``conninfo`` or ``spec.options['uri']``."""
+        uri = spec.options.get("uri") or conninfo
+        if not uri:
+            raise AgentShipError(
+                "memory.long_term.store is 'postgres' but AGENT_SESSION_STORE_URI is not set."
+            )
+        return cls(str(uri), embedder=embedder)
 
     async def _connection(self) -> Any:
         async with self._connecting:
@@ -130,20 +152,26 @@ class PostgresMemoryStore:
                 raise AgentShipError(_NOT_MIGRATED) from exc
             raise
 
-    async def store(self, scope: MemoryScope, record: MemoryRecord) -> MemoryRecord:
-        tenant_id, user_id = _validate_scope(scope)
-        embedding = record.embedding
+    async def add(self, scope: MemoryScope, record: MemoryRecord | str) -> MemoryRecord:
+        rec = coerce_record(record)
+        embedding = rec.embedding
         if embedding is None and self._embedder is not None:
-            embedding = await self._embedder.embed(record.content)
-        stored = record.model_copy(
-            update={"tenant_id": tenant_id, "user_id": user_id, "embedding": embedding}
+            embedding = await self._embedder.embed(rec.content)
+        stored = rec.model_copy(
+            update={
+                "tenant_id": scope.tenant_id,
+                "user_id": scope.user_id,
+                "agent_id": scope.agent_id or rec.agent_id,
+                "session_id": scope.session_id or rec.session_id,
+                "embedding": embedding,
+            }
         )
         emb_expr = "%s::vector" if embedding is not None else "%s"
         await self._execute(
             f"INSERT INTO {MEMORY_TABLE} "
-            "(id, tenant_id, user_id, content, kind, key, metadata, embedding, "
-            "recorded_at, valid_from, valid_to, supersedes, status) "
-            f"VALUES (%s, %s, %s, %s, %s, %s, %s::jsonb, {emb_expr}, %s, %s, %s, %s, %s) "
+            "(id, tenant_id, user_id, agent_id, session_id, content, kind, key, metadata, "
+            "embedding, recorded_at, valid_from, valid_to, supersedes, status) "
+            f"VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, {emb_expr}, %s, %s, %s, %s, %s) "
             "ON CONFLICT (id) DO UPDATE SET "
             "content = EXCLUDED.content, kind = EXCLUDED.kind, key = EXCLUDED.key, "
             "metadata = EXCLUDED.metadata, embedding = EXCLUDED.embedding, "
@@ -153,13 +181,15 @@ class PostgresMemoryStore:
             f"AND {MEMORY_TABLE}.user_id = EXCLUDED.user_id",
             (
                 stored.id,
-                tenant_id,
-                user_id,
+                stored.tenant_id,
+                stored.user_id,
+                stored.agent_id,
+                stored.session_id,
                 stored.content,
                 stored.kind,
                 stored.key,
-                json.dumps(stored.metadata, default=str),
-                _format_vector(stored.embedding),
+                json.dumps(stored.metadata),
+                _format_vector(embedding),
                 stored.recorded_at,
                 stored.valid_from,
                 stored.valid_to,
@@ -169,7 +199,7 @@ class PostgresMemoryStore:
         )
         return stored
 
-    async def recall(
+    async def search(
         self,
         scope: MemoryScope,
         query: str,
@@ -178,19 +208,14 @@ class PostgresMemoryStore:
         as_of: datetime | None = None,
         include_superseded: bool = False,
     ) -> list[MemoryRecord]:
-        tenant_id, user_id = _validate_scope(scope)
-        if limit <= 0:
-            return []
-        where = ["tenant_id = %s", "user_id = %s"]
-        filter_params: list[Any] = [tenant_id, user_id]
+        clauses, filter_params = _scope_where(scope)
         if not include_superseded:
-            where.append("status = 'active'")
+            clauses.append("status = 'active'")
         if as_of is not None:
-            where.append("(valid_from IS NULL OR valid_from <= %s)")
-            where.append("(valid_to IS NULL OR valid_to > %s)")
+            clauses.append("(valid_from IS NULL OR valid_from <= %s)")
+            clauses.append("(valid_to IS NULL OR valid_to > %s)")
             filter_params.extend([as_of, as_of])
-        where_sql = " AND ".join(where)
-
+        where_sql = " AND ".join(clauses)
         if self._embedder is not None:
             q_vec = _format_vector(await self._embedder.embed(query))
             sql = (
@@ -208,58 +233,77 @@ class PostgresMemoryStore:
                 "ORDER BY score DESC, recorded_at DESC LIMIT %s"
             )
             params = (query, *filter_params, limit)
-
         cur = await self._execute(sql, params)
-        rows = await cur.fetchall()
-        return [_row_to_record(row) for row in rows]
+        return [_row_to_record(row) for row in await cur.fetchall()]
 
-    async def forget(self, scope: MemoryScope, *, record_id: str | None = None) -> int:
-        tenant_id, user_id = _validate_scope(scope)
-        if record_id is None:
-            cur = await self._execute(
-                f"DELETE FROM {MEMORY_TABLE} WHERE tenant_id = %s AND user_id = %s",
-                (tenant_id, user_id),
-            )
-        else:
-            cur = await self._execute(
-                f"DELETE FROM {MEMORY_TABLE} WHERE tenant_id = %s AND user_id = %s AND id = %s",
-                (tenant_id, user_id, record_id),
-            )
+    async def get(self, scope: MemoryScope, record_id: str) -> MemoryRecord | None:
+        clauses, params = _scope_where(scope)
+        clauses.append("id = %s")
+        params.append(record_id)
+        cur = await self._execute(
+            f"SELECT {_SELECT_COLS} FROM {MEMORY_TABLE} WHERE {' AND '.join(clauses)}",
+            tuple(params),
+        )
+        row = await cur.fetchone()
+        return _row_to_record(row) if row is not None else None
+
+    async def list(
+        self,
+        scope: MemoryScope,
+        *,
+        limit: int = 50,
+        include_superseded: bool = False,
+    ) -> list[MemoryRecord]:
+        clauses, params = _scope_where(scope)
+        if not include_superseded:
+            clauses.append("status = 'active'")
+        params.append(limit)
+        cur = await self._execute(
+            f"SELECT {_SELECT_COLS} FROM {MEMORY_TABLE} WHERE {' AND '.join(clauses)} "
+            "ORDER BY recorded_at DESC LIMIT %s",
+            tuple(params),
+        )
+        return [_row_to_record(row) for row in await cur.fetchall()]
+
+    async def update(
+        self,
+        scope: MemoryScope,
+        record_id: str,
+        content: str,
+        *,
+        metadata: dict[str, Any] | None = None,
+    ) -> MemoryRecord | None:
+        existing = await self.get(scope, record_id)
+        if existing is None:
+            return None
+        updated = existing.model_copy(
+            update={
+                "content": content,
+                "metadata": existing.metadata if metadata is None else metadata,
+                "embedding": None,
+            }
+        )
+        return await self.add(scope, updated)
+
+    async def delete(self, scope: MemoryScope, *, record_id: str | None = None) -> int:
+        clauses, params = _scope_where(scope)
+        if record_id is not None:
+            clauses.append("id = %s")
+            params.append(record_id)
+        cur = await self._execute(
+            f"DELETE FROM {MEMORY_TABLE} WHERE {' AND '.join(clauses)}",
+            tuple(params),
+        )
         return int(cur.rowcount or 0)
 
+    async def history(self, scope: MemoryScope, record_id: str) -> list[MemoryRecord]:
+        raise NotImplementedError("PostgresMemoryStore does not track revision history yet (#115)")
+
     async def aclose(self) -> None:
-        """Close the connection if opened by this store; safe to call twice."""
+        """Close the owned Postgres connection if open; safe to call twice."""
         conn, self._conn = self._conn, None
         if conn is not None and self._owns_conn:
             await conn.close()
-
-
-@asynccontextmanager
-async def open_memory_store(
-    store_kind: str,
-    conninfo: str | None,
-    *,
-    embedder: Embedder | None = None,
-) -> AsyncIterator[Memory]:
-    """Yield the configured :class:`Memory` store, closing any Postgres connection on exit."""
-    override = get_memory()
-    if override is not None:
-        yield override
-        return
-    if store_kind == "memory":
-        yield IN_MEMORY_STORE
-        return
-    if not conninfo:
-        raise AgentShipError(
-            "memory.store is 'postgres' but AGENT_SESSION_STORE_URI is not set — "
-            "point AGENT_SESSION_STORE_URI at a Postgres database with pgvector, or set "
-            "memory.store: memory for in-process dev/test runs."
-        )
-    store = PostgresMemoryStore(conninfo, embedder=embedder)
-    try:
-        yield store
-    finally:
-        await store.aclose()
 
 
 async def create_memory_table(conninfo: str, *, dimensions: int = 1536) -> None:

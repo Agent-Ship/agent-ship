@@ -1,21 +1,12 @@
-"""LangGraph turn wiring for cross-session long-term memory.
-
-Before a turn, recalls relevant facts for ``ctx.memory_scope`` (``(tenant_id, user_id)``) and
-formats them for injection into the prompt. After a completed turn, extracts durable user facts
-via the agent's model and stores them under the same scope.
-
-Both hooks are **fail-open**: a transient store or extraction error is logged and swallowed so a
-memory fault never breaks a user's turn. Scoping never fails open — every store and recall call
-passes ``ctx.memory_scope``, never ``session_id``.
-"""
+"""LangGraph turn wiring for short-term context selection and long-term memory."""
 
 from __future__ import annotations
 
 import json
 import logging
+from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 
-from agentship.memory import Embedder, FactExtractor, MemoryRecord, open_memory_store
 from agentship.observability import SpanKind, get_observer
 from agentship.observability.semconv import (
     AS_MEMORY_COUNT,
@@ -26,11 +17,22 @@ from agentship.observability.semconv import (
     SPAN_MEMORY_RECALL,
     SPAN_MEMORY_WRITE,
 )
-from langchain_core.messages import HumanMessage, SystemMessage
+from agentship_memory import (
+    ChatMessage,
+    Embedder,
+    FactExtractor,
+    MemoryRecord,
+    MemoryScope,
+    ShortTermMemory,
+    build_short_term_memory,
+    check_long_term_store,
+    open_long_term_memory,
+)
+from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
 
 if TYPE_CHECKING:
     from agentship.context import RunContext
-    from agentship.spec import MemorySpec
+    from agentship.spec import LongTermMemorySpec, MemorySpec
     from langchain_core.language_models.chat_models import BaseChatModel
 
 _log = logging.getLogger("agentship.memory")
@@ -39,6 +41,11 @@ _EXTRACT_SYSTEM = (
     "Extract durable, user-specific facts worth remembering in future sessions "
     "(preferences, allergies, medications, goals, profile details) from the exchange below. "
     "Return ONLY a JSON array of short strings (or [] if there are none)."
+)
+
+_SUMMARIZE_SYSTEM = (
+    "Summarize the earlier conversation turns concisely, preserving key facts, "
+    "decisions, and user details needed to continue the session."
 )
 
 
@@ -50,8 +57,72 @@ def format_recalled_memories(records: list[MemoryRecord]) -> str | None:
     return "Long-term memory for this user:\n" + "\n".join(lines)
 
 
+def _message_text(msg: BaseMessage) -> str:
+    content: Any = getattr(msg, "content", "")
+    if isinstance(content, list):
+        return "".join(str(b.get("text") or "") if isinstance(b, dict) else str(b) for b in content)
+    return str(content or "")
+
+
+def _lc_to_chat(messages: Sequence[BaseMessage]) -> list[ChatMessage]:
+    role_map = {"system": "system", "human": "user", "ai": "assistant", "tool": "tool"}
+    return [
+        ChatMessage(role=role_map.get(m.type, m.type), content=_message_text(m)) for m in messages
+    ]
+
+
+def _chat_to_lc(messages: Sequence[ChatMessage]) -> list[BaseMessage]:
+    out: list[BaseMessage] = []
+    for msg in messages:
+        if msg.role == "system":
+            out.append(SystemMessage(content=msg.content))
+        elif msg.role == "user":
+            out.append(HumanMessage(content=msg.content))
+        else:
+            out.append(AIMessage(content=msg.content))
+    return out
+
+
+class LLMSummarizer:
+    """Summarizes older turns with the agent's chat model for ``strategy: summarize``."""
+
+    def __init__(self, model: BaseChatModel) -> None:
+        self._model = model
+
+    async def summarize(self, messages: Sequence[ChatMessage]) -> str:
+        transcript = "\n".join(f"{m.role}: {m.content}" for m in messages)
+        reply = await self._model.ainvoke(
+            [SystemMessage(content=_SUMMARIZE_SYSTEM), HumanMessage(content=transcript)]
+        )
+        return _message_text(reply).strip()
+
+
+async def select_short_term_messages(
+    short_term: ShortTermMemory | None, messages: Sequence[BaseMessage]
+) -> list[BaseMessage]:
+    """Run ``short_term`` over ``messages`` without mutating the checkpointed history."""
+    if short_term is None or not messages:
+        return list(messages)
+    selected = await short_term.select(_lc_to_chat(messages))
+    return _chat_to_lc(selected)
+
+
+def make_short_term(spec: MemorySpec | None, model: BaseChatModel) -> ShortTermMemory | None:
+    """Build the configured :class:`ShortTermMemory` strategy, or ``None`` if unset."""
+    if spec is None or spec.short_term is None:
+        return None
+    summarizer = LLMSummarizer(model) if spec.short_term.strategy == "summarize" else None
+    return build_short_term_memory(spec.short_term, summarizer=summarizer)
+
+
+def validate_memory_spec(spec: MemorySpec | None) -> None:
+    """Fail fast at agent build time if the configured long-term store lacks required features."""
+    if spec is not None and spec.long_term is not None:
+        check_long_term_store(spec.long_term)
+
+
 class LiteLLMEmbedder:
-    """Self-hosted or LiteLLM-routed :class:`Embedder` (e.g. ``ollama/nomic-embed-text``)."""
+    """LiteLLM-routed :class:`Embedder` (e.g. ``ollama/nomic-embed-text``)."""
 
     def __init__(self, model: str) -> None:
         self._model = model
@@ -104,20 +175,24 @@ class LLMFactExtractor:
         msg = await self._model.ainvoke(
             [SystemMessage(content=_EXTRACT_SYSTEM), HumanMessage(content=prompt)]
         )
-        content: Any = getattr(msg, "content", "")
-        if isinstance(content, list):
-            content = "".join(
-                str(b.get("text") or "") if isinstance(b, dict) else str(b) for b in content
-            )
-        return _parse_extracted_facts(str(content or ""))
+        return _parse_extracted_facts(_message_text(msg))
 
 
-def _embedder_for(spec: MemorySpec) -> Embedder | None:
+def _embedder_for(spec: LongTermMemorySpec) -> Embedder | None:
     return LiteLLMEmbedder(spec.embedding_model) if spec.embedding_model else None
 
 
 def _capture_content(observer: Any) -> bool:
     return bool(getattr(observer, "capture_content", False))
+
+
+def _scope_for(ctx: RunContext) -> MemoryScope:
+    tenant_id, user_id = ctx.memory_scope
+    return MemoryScope(
+        tenant_id=tenant_id,
+        user_id=user_id,
+        session_id=ctx.session_id or None,
+    )
 
 
 async def recall_for_turn(
@@ -126,22 +201,20 @@ async def recall_for_turn(
     ctx: RunContext,
     query: str,
 ) -> list[MemoryRecord]:
-    """Recall up to ``spec.recall_limit`` memories for ``ctx.memory_scope`` (fail-open)."""
-    if spec is None or not spec.enabled:
+    """Recall up to ``recall_limit`` memories for ``ctx.memory_scope`` (fail-open)."""
+    lt = spec.long_term if spec is not None else None
+    if lt is None or not lt.enabled:
         return []
     observer = get_observer()
-    attrs: dict[str, Any] = {
-        AS_MEMORY_STORE: spec.store,
-        AS_MEMORY_LIMIT: spec.recall_limit,
-    }
+    attrs: dict[str, Any] = {AS_MEMORY_STORE: lt.store, AS_MEMORY_LIMIT: lt.recall_limit}
     if _capture_content(observer):
         attrs[OI_INPUT_VALUE] = query
     with observer.span(SPAN_MEMORY_RECALL, SpanKind.INTERNAL, attrs) as span:
         try:
-            async with open_memory_store(
-                spec.store, conninfo, embedder=_embedder_for(spec)
+            async with open_long_term_memory(
+                lt, conninfo=conninfo, embedder=_embedder_for(lt)
             ) as store:
-                records = await store.recall(ctx.memory_scope, query, limit=spec.recall_limit)
+                records = await store.search(_scope_for(ctx), query, limit=lt.recall_limit)
         except Exception as exc:  # noqa: BLE001 — memory recall must never break a turn
             span.set_error(exc)
             _log.warning("memory recall failed for agent=%s", ctx.agent_name, exc_info=True)
@@ -160,23 +233,27 @@ async def write_after_turn(
     assistant_text: str,
     extractor: FactExtractor | None,
 ) -> list[MemoryRecord]:
-    """Extract and store durable facts for ``ctx.memory_scope`` after a turn (fail-open)."""
-    if spec is None or not spec.enabled or not spec.extract or extractor is None:
+    """Persist durable user facts after a completed turn (fail-open)."""
+    lt = spec.long_term if spec is not None else None
+    if lt is None or not lt.enabled or not lt.extract:
         return []
     if not assistant_text.strip():
         return []
     observer = get_observer()
-    with observer.span(SPAN_MEMORY_WRITE, SpanKind.INTERNAL, {AS_MEMORY_STORE: spec.store}) as span:
+    with observer.span(SPAN_MEMORY_WRITE, SpanKind.INTERNAL, {AS_MEMORY_STORE: lt.store}) as span:
         try:
-            facts = await extractor.extract(user_text, assistant_text)
+            scope = _scope_for(ctx)
             saved: list[MemoryRecord] = []
-            if facts:
-                async with open_memory_store(
-                    spec.store, conninfo, embedder=_embedder_for(spec)
-                ) as store:
-                    for fact in facts:
-                        saved.append(await store.store(ctx.memory_scope, fact))
-        except Exception as exc:  # noqa: BLE001 — memory extraction/write must never break a turn
+            async with open_long_term_memory(
+                lt, conninfo=conninfo, embedder=_embedder_for(lt)
+            ) as store:
+                if store.capabilities.built_in_extraction:
+                    exchange = f"User: {user_text}\nAssistant: {assistant_text}"
+                    saved.append(await store.add(scope, exchange))
+                elif extractor is not None:
+                    for fact in await extractor.extract(user_text, assistant_text):
+                        saved.append(await store.add(scope, fact))
+        except Exception as exc:  # noqa: BLE001 — memory write must never break a turn
             span.set_error(exc)
             _log.warning("memory write failed for agent=%s", ctx.agent_name, exc_info=True)
             return []

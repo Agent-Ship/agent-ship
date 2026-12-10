@@ -14,7 +14,7 @@ import importlib.util
 import sys
 from collections.abc import Callable
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
@@ -372,29 +372,40 @@ class VoiceSpec(BaseModel):
     fallback_text: str = "Sorry — something went wrong on my end."
 
 
-class MemorySpec(BaseModel):
-    """The ``memory`` block on an :class:`AgentSpec`: cross-session user memory.
-
-    Declarative and vendor-neutral. ``store: memory`` keeps facts in-process (dev/tests);
-    ``store: postgres`` persists them in Postgres + pgvector via ``AGENT_SESSION_STORE_URI``.
-    Secrets and connection strings stay in the environment so this block is safe to commit.
-    """
+class ShortTermMemorySpec(BaseModel):
+    """Within-session context trimming: window, token budget, or model summarization."""
 
     model_config = ConfigDict(extra="forbid")
 
-    #: Master toggle so a spec can disable memory without deleting its configuration.
+    strategy: Literal["window", "tokens", "summarize"] = "window"
+    max_turns: int = Field(default=20, ge=1)
+    max_tokens: int = Field(default=8000, ge=1)
+    keep_recent: int = Field(default=4, ge=1)
+
+
+class LongTermMemorySpec(BaseModel):
+    """Cross-session user memory backed by any registered ``agentship.memory_stores`` plugin."""
+
+    model_config = ConfigDict(extra="forbid")
+
     enabled: bool = True
-    #: Backing store: ``"memory"`` (in-process default) or ``"postgres"`` (self-hosted pgvector).
-    store: Literal["memory", "postgres"] = "memory"
-    #: Maximum number of recalled facts injected into the prompt before each turn.
+    store: str = "memory"
     recall_limit: int = Field(default=5, ge=1, le=50)
-    #: Whether to extract and persist durable facts after each completed turn.
     extract: bool = True
-    #: Optional LiteLLM embedding model id (e.g. ``"ollama/nomic-embed-text"``); ``None`` uses
-    #: lexical / full-text fallback with no embedding call.
     embedding_model: str | None = None
-    #: Vector width for pgvector storage when ``embedding_model`` is used.
     embedding_dimensions: int = Field(default=1536, ge=1)
+    require_vector_search: bool = False
+    require_bitemporal: bool = False
+    options: dict[str, Any] = Field(default_factory=dict)
+
+
+class MemorySpec(BaseModel):
+    """Declarative ``memory:`` block combining optional short-term and long-term memory."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    short_term: ShortTermMemorySpec | None = None
+    long_term: LongTermMemorySpec | None = None
 
 
 class AgentSpec(BaseModel):
