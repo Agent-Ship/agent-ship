@@ -36,6 +36,7 @@ from agentship.spec import load_spec
 
 from . import scaffold
 from .eval_cmd import eval_cmd
+from .learn import learn
 from .migrations import REGISTERED_MIGRATIONS, Migration
 
 #: Environment variables consulted (in order) for the database DSN when
@@ -103,6 +104,7 @@ def main() -> None:
 
 
 main.add_command(eval_cmd)
+main.add_command(learn)
 
 
 @main.command()
