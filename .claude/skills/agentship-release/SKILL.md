@@ -27,7 +27,8 @@ That asymmetry is why the checks below run before the tag, not after.
 
 ## Before tagging
 
-1. **Notes first.** Rename `## [Unreleased]` in `docs/CHANGELOG.md` to `## [<version>] — <date>`.
+1. **Notes first.** Fold the pending entries in with `python scripts/changelog.py --collect`, then
+   rename `## [Unreleased]` in `docs/CHANGELOG.md` to `## [<version>] — <date>`.
    The workflow publishes that section verbatim as the release notes, and **a tag with no
    matching section fails the release**. Confirm with:
    ```bash

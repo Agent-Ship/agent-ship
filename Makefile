@@ -23,7 +23,7 @@ install:
 
 # Run the full offline test suite across every package + the conformance matrix.
 test:
-	$(VENV)/bin/pytest packages conformance -q
+	$(VENV)/bin/pytest packages conformance scripts -q
 
 # Run the walking-skeleton example end to end.
 run:

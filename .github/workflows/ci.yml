@@ -103,6 +103,10 @@ jobs:
       - name: Check version lockstep
         run: python scripts/versions.py --check
 
+      # A changelog fragment the release cannot fold would surface only when the release is cut.
+      - name: Check changelog fragments
+        run: python scripts/changelog.py --collect --dry-run > /dev/null
+
       # Every package release.yml publishes, agentship-voice included, is built and tested here
       # from its wheel. Leaving voice out of this loop once meant its tests were collected
       # against a package that had never been installed, so the job failed on import with

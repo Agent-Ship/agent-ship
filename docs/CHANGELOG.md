@@ -12,8 +12,9 @@ The format is loosely based on [Keep a Changelog](https://keepachangelog.com).
 page and this file cannot drift. A tag whose version has no section here **fails the release
 before anything is published** — see [Releasing](RELEASING.md#release-notes).
 
-Work in progress accumulates under `## [Unreleased]`; cutting a release renames that heading to
-the version and dates it. Entries within a release are grouped by delivery phase, which is how
+Work in progress waits as one file per PR under `changes/`, so open PRs do not conflict here.
+Cutting a release folds those files into `## [Unreleased]` (`scripts/changelog.py --collect`),
+then renames that heading to the version and dates it. Entries within a release are grouped by delivery phase, which is how
 they were written before the project cut tagged releases.
 
 <!-- BACKFILLED 2026-08-23 from code+tests during the status-reconciliation pass, not written at

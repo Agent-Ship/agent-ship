@@ -99,9 +99,10 @@ gh api graphql -f query='{repository(owner:"Agent-Ship",name:"agent-ship"){
 Write the body the way you would explain the change to someone, not as a filled-in form. Same
 rule as issues: prose over headings, specifics over hedging.
 
-Add the `## [Unreleased]` changelog entry. That section *is* the next release's scope, so a
-missing entry means the work ships unannounced — and a tag with no matching section fails the
-release workflow outright.
+Add the changelog entry as a new file under `changes/` (format in `changes/README.md`), not as an
+edit to `docs/CHANGELOG.md`. Every open PR appending to the same `## [Unreleased]` lines put the
+whole queue in conflict after each merge. The release folds the files into that section, which
+*is* the next release's scope, so a missing entry means the work ships unannounced.
 
 ## Label it
 
