@@ -1,9 +1,4 @@
-"""Prometheus text-format metrics for KEDA worker scaling and cluster monitoring (issue #109).
-
-Exposes a minimal, zero-dependency Prometheus exposition payload at ``GET /metrics`` so
-Prometheus and KEDA can scale background-task workers from zero on ``agentship_tasks_pending``
-without adding a third-party metrics SDK dependency.
-"""
+"""Zero-dependency Prometheus text-format metrics for ``GET /metrics`` and KEDA scaling."""
 
 from __future__ import annotations
 

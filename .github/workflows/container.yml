@@ -1,8 +1,6 @@
 name: Container
 
-# Build and publish the multi-arch AgentShip runtime image to GHCR on `v*` tags.
-# Pull requests touching the Dockerfile or packages build linux/amd64 without pushing,
-# so a broken image build fails before merge rather than on release day.
+# Build linux/amd64 on PRs; publish multi-arch images to GHCR on `v*` tags.
 on:
   push:
     tags: ["v*"]

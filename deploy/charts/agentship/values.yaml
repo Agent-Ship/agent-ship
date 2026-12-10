@@ -49,9 +49,7 @@ database:
   existingSecret: ""
   existingSecretKey: uri
 
-# CNCF CloudNativePG operator-managed Postgres Cluster (requires the CNPG operator).
-# When enabled, CNPG creates secret `<fullname>-pg-app` (key `uri`) wired automatically
-# into AGENT_SESSION_STORE_URI and the migrations Job.
+# CloudNativePG Cluster (requires CNPG operator); wires `<fullname>-pg-app` (`uri`) automatically.
 cnpg:
   enabled: false
   instances: 1

@@ -86,11 +86,7 @@ def create_app(
 
     @app.get("/readyz", include_in_schema=False)
     async def readyz() -> JSONResponse:
-        """Unauthenticated readiness probe for Kubernetes and kagent BYO deployments.
-
-        Verifies the agent registry is loaded and, when ``AGENTSHIP_DATA_DIR`` is set
-        (e.g. ``/data`` in containers), that the state directory exists and is writable.
-        """
+        """Unauthenticated readiness probe; checks ``AGENTSHIP_DATA_DIR`` is writable when set."""
         data_dir = os.environ.get("AGENTSHIP_DATA_DIR", "").strip()
         if data_dir:
             path = Path(data_dir)

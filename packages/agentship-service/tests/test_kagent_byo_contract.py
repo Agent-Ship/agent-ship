@@ -1,11 +1,4 @@
-"""kagent Bring-Your-Own-Agent (BYO) contract tests (issue #109).
-
-Verifies the three invariants required for AgentShip to run inside kagent and on
-self-hosted Kubernetes:
-1. Public A2A discovery + Agent Card + authenticated JSON-RPC endpoint.
-2. Unauthenticated ``GET /readyz`` readiness probe reflecting runtime + ``/data`` state.
-3. Writable state directory configured via ``AGENTSHIP_DATA_DIR`` (``/data`` in containers).
-"""
+"""kagent BYO contract tests: A2A discovery/RPC, public ``/readyz``, and ``AGENTSHIP_DATA_DIR``."""
 
 from __future__ import annotations
 

@@ -1,12 +1,4 @@
-"""Generic OTLP/HTTP exporter — points at any OpenTelemetry Collector (issue #109).
-
-Reads the standard OpenTelemetry environment variables so a self-hosted Kubernetes deployment
-(or any local OTel Collector) receives AgentShip spans with zero vendor-specific configuration:
-
-* ``OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`` — full traces URL (takes precedence).
-* ``OTEL_EXPORTER_OTLP_ENDPOINT`` — collector base URL; ``/v1/traces`` is appended unless present.
-* ``OTEL_EXPORTER_OTLP_HEADERS`` — optional comma-separated ``key=value`` headers.
-"""
+"""Generic OTLP/HTTP exporter driven by standard ``OTEL_EXPORTER_OTLP_*`` env vars."""
 
 from __future__ import annotations
 
