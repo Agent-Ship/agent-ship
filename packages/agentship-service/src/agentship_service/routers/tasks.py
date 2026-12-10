@@ -49,6 +49,13 @@ class TaskStore:
         """List the tasks owned by ``tenant_id`` (insertion order)."""
         return [ref for owner, ref in self._by_id.values() if owner == tenant_id]
 
+    def status_counts(self) -> dict[str, int]:
+        """Count stored tasks grouped by status (used by ``GET /metrics`` for KEDA scaling)."""
+        counts: dict[str, int] = {}
+        for _owner, ref in self._by_id.values():
+            counts[ref.status] = counts.get(ref.status, 0) + 1
+        return counts
+
 
 def get_tasks(request: Request) -> TaskStore:
     """FastAPI dependency: the :class:`TaskStore` mounted on the app."""
