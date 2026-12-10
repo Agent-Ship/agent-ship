@@ -179,10 +179,11 @@ class OTelObserver(Observer):
     def _is_model_span(self, span: OTelSpanType) -> bool:
         """Return whether ``span`` is the ``model`` span usage should land on.
 
-        Prefers the span name (``model``); falls back to the OTel kind (``CLIENT``, which only the
-        model span uses) for spans whose name is not exposed.
+        Prefers the span name (``chat <model>`` or fallback ``model``); falls back to the OTel
+        kind (``CLIENT``, which only the model span uses) for spans whose name is not exposed.
         """
-        if getattr(span, "name", None) == semconv.SPAN_MODEL:
+        name = getattr(span, "name", None)
+        if isinstance(name, str) and semconv.is_model_span(name):
             return True
         return getattr(span, "kind", None) == OTelSpanKind.CLIENT
 

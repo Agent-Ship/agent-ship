@@ -18,6 +18,7 @@ PACKAGES = (
     "agentship-service",
     "agentship-cli",
     "agentship-observability",
+    "agentship-eval",
     "agentship-voice",
 )
 
