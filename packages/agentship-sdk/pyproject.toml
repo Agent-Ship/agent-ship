@@ -38,7 +38,9 @@ langgraph = [
 # extra name is stable from day one and `pip install agentship-sdk[<pillar>]` never
 # warns "extra not provided". Fill with the sibling dist as the phase lands.
 mcp = []            # phase 03 — MCP tools (client) + agent-as-MCP-server  → agentship-mcp
-memory = []         # phase 08 — long-term, cross-session memory           → agentship-memory
+memory = [
+    "agentship-memory==0.0.4",
+]
 
 # The REST/SSE agent gateway — auth, tenant isolation, SSE, WS live (phase 04).
 service = [
@@ -59,6 +61,7 @@ voice = [
 # Everything real above, aggregated. Grows as the placeholders gain deps.
 all = [
     "agentship-langgraph==0.0.4",
+    "agentship-memory==0.0.4",
     "agentship-cli==0.0.4",
     "agentship-service==0.0.4",
     "agentship-observability==0.0.4",

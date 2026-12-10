@@ -13,28 +13,31 @@ from typing import TYPE_CHECKING
 
 from langgraph.prebuilt import create_react_agent
 
+from ..memory import select_short_term_messages
+
 if TYPE_CHECKING:
     from agentship.spec import AgentSpec
+    from agentship_memory import ShortTermMemory
     from langchain_core.language_models.chat_models import BaseChatModel
     from langchain_core.tools import BaseTool
     from langgraph.graph.state import CompiledStateGraph
 
 
-def build_single(spec: AgentSpec):
-    """Return a ``build_graph(model, tools)`` body for the ``single`` template.
-
-    The returned callable produces a prebuilt ReAct agent over the wired ``model``
-    and ``tools``, using ``spec.prompt`` as the system prompt. ``create_react_agent``
-    returns an already-compiled graph; the engine detects that and drives it as-is
-    (no double compile). The factory closes over ``spec`` only for the prompt — the
-    model and tools are supplied by the engine at build time.
-    """
+def build_single(spec: AgentSpec, *, short_term: ShortTermMemory | None = None):
+    """Return a ``build_graph(model, tools)`` body for the ``single`` ReAct template."""
 
     def build_graph(model: BaseChatModel, tools: list[BaseTool]) -> CompiledStateGraph:
         """Build the prebuilt ReAct graph over the model, tools, and skill-augmented prompt."""
         from agentship.skills import render_agent_prompt
 
         prompt = render_agent_prompt(spec.prompt, spec.skills)
-        return create_react_agent(model, tools=tools, prompt=prompt)
+        if short_term is None:
+            return create_react_agent(model, tools=tools, prompt=prompt)
+
+        async def _trim(state: dict) -> dict:
+            trimmed = await select_short_term_messages(short_term, state["messages"])
+            return {"llm_input_messages": trimmed}
+
+        return create_react_agent(model, tools=tools, prompt=prompt, pre_model_hook=_trim)
 
     return build_graph

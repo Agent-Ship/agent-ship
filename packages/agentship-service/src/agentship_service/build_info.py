@@ -14,6 +14,7 @@ from importlib.metadata import PackageNotFoundError, version
 #: The distributions that make up a running service, in the order a reader cares about.
 PACKAGES = (
     "agentship-core",
+    "agentship-memory",
     "agentship-langgraph",
     "agentship-service",
     "agentship-cli",
