@@ -1,14 +1,6 @@
-"""Image generation: the vendor-free ``ImageModel`` port, its value types, and the model registry.
+"""The vendor-free ``ImageModel`` port, its value types, and the ``IMAGE_MODELS`` registry.
 
-An :class:`ImageModel` turns a prompt into :class:`GeneratedImage` values (raw bytes plus what is
-known about them). The bytes are never meant for the model's context: an :class:`ImageSink`
-(:mod:`agentship.media.sinks`) stores them and hands back a small :class:`StoredImage` reference,
-which is all a tool returns to the agent.
-
-Models are selected by the same ``provider/model`` string an agent's ``model:`` uses. The
-:data:`IMAGE_MODELS` registry maps a provider prefix to a factory; anything without a registered
-prefix is a :class:`SpecError` naming the prefix. ``fake/<anything>`` is a deterministic offline
-model for tests.
+A registered ``provider/`` prefix picks a factory; any other prefix goes to LiteLLM.
 """
 
 from __future__ import annotations
@@ -99,8 +91,7 @@ IMAGE_MODELS: Registry[Callable[[str], ImageModel]] = Registry(
 def resolve_image_model(ref: str | ImageModel) -> ImageModel:
     """Turn a ``provider/model`` string (or an instance) into an :class:`ImageModel`.
 
-    The provider prefix must be registered in :data:`IMAGE_MODELS`. A bare name with no provider,
-    or a prefix nothing registered, is a :class:`SpecError`.
+    Registered prefixes win, others go to LiteLLM; a bare name is a :class:`SpecError`.
     """
     if isinstance(ref, ImageModel):
         return ref
@@ -111,7 +102,9 @@ def resolve_image_model(ref: str | ImageModel) -> ImageModel:
     factory = IMAGE_MODELS.get(ref.split("/", 1)[0])
     if factory is not None:
         return factory(ref)
-    raise SpecError(f"no image model provider registered for {ref.split('/', 1)[0]!r} ({ref!r})")
+    from .litellm_image import LiteLLMImageModel
+
+    return LiteLLMImageModel(ref)
 
 
 def parse_size(size: str | None) -> tuple[int | None, int | None]:

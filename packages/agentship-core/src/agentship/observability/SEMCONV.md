@@ -1,10 +1,12 @@
 # AgentShip Observability — Semantic Conventions (frozen contract)
 
-**Version:** `0.2.0` · **Owner:** Phase 07 (Observability) · **Consumers:** P12 (evals), P13 (audit)
+**Version:** `0.3.0` · **Owner:** Phase 07 (Observability) · **Consumers:** P12 (evals), P13 (audit)
 
 > **0.2.0** adds the voice span and its attributes (§1, §2.4). Additive only — every 0.1.0 name
 > and key is unchanged, so a reader pinned to 0.1.0 keeps working and simply sees a span it does
 > not recognise.
+>
+> **0.3.0** adds the `image.generate` span and its attributes (§1, §2.5). Additive only.
 
 This is the human-readable golden copy of the tracing contract. Every span name and attribute key
 AgentShip emits is a **public, versioned contract**: downstream phases read a trace by these exact
@@ -56,6 +58,7 @@ stage, measured at the frame boundaries we genuinely observe.
 |---|---|---|
 | `agent` | `SPAN_AGENT` | AGENT |
 | `voice.turn` | `SPAN_VOICE_TURN` | INTERNAL |
+| `image.generate` | `SPAN_IMAGE_GENERATE` | LLM |
 | `model` | `SPAN_MODEL` | LLM |
 | `guardrail.input` | `SPAN_GUARDRAIL_INPUT` | INTERNAL |
 | `guardrail.output` | `SPAN_GUARDRAIL_OUTPUT` | INTERNAL |
@@ -135,6 +138,20 @@ model calls and say nothing about recognition, synthesis or turn-taking.
 The spoken text is content, so it rides the existing `input.value` / `output.value` keys under the
 same `capture_content` gate as every other span — a transcript is exactly as sensitive as a prompt,
 and inventing a second pair of keys would mean a second gate to get wrong.
+
+### 2.5 Image generation (`agentship.image.*`)
+
+On the `image.generate` span, alongside `gen_ai.system`, `gen_ai.request.model`,
+`agentship.latency.ms` and `agentship.cost.usd` (nullable).
+
+| Key | Constant | Notes |
+|---|---|---|
+| `agentship.image.size` | `AS_IMAGE_SIZE` | requested `WIDTHxHEIGHT`; absent when unset |
+| `agentship.image.count` | `AS_IMAGE_COUNT` | images returned |
+| `agentship.image.asset_ids` | `AS_IMAGE_ASSET_IDS` | sink references, not content |
+
+The prompt rides `input.value` / `gen_ai.input.messages` under the `capture_content` gate. Image
+bytes are never set as an attribute, whatever the gate says.
 
 ## 3. `TraceView` read-port (§4.9)
 
