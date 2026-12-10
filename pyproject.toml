@@ -20,8 +20,8 @@ select = ["E", "F", "I", "UP", "B", "BLE"]
 asyncio_mode = "auto"
 # `packages` = the per-package unit/integration suites; `conformance` = the
 # top-level engine×capability matrix (DESIGN §11) that runs over every registered
-# engine and fails the build on any over-declared capability.
-testpaths = ["packages", "conformance"]
+# engine and fails the build on any over-declared capability; `scripts` = the release tooling.
+testpaths = ["packages", "conformance", "scripts"]
 # The `live` marker tags tests that need a real API key and actually call OpenAI
 # (for example, the test that checks streaming really sends tokens one at a time).
 # They skip themselves in the normal no-key tests and run in the daily real-API job.
