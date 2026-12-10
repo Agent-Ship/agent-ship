@@ -45,6 +45,7 @@ SIBLINGS = (
     # unreleased package cannot break anyone — true, and it also meant the demo could not
     # install a working voice agent from an index, which is the only way a stranger gets one.
     "agentship-voice",
+    "agentship-learning",
 )
 
 _VERSION_LINE = re.compile(r'^version = "([^"]+)"$', re.M)

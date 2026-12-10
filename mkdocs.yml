@@ -109,6 +109,7 @@ nav:
       - Durable resume: capabilities/durable-resume.md
       - Agent gateway / A2A: capabilities/agent-gateway-a2a.md
       - Verify & conformance: capabilities/verify-and-conformance.md
+      - Continual learning: capabilities/continual-learning.md
   - Decisions:
       - "0001 — Integrate, don't reinvent": decisions/0001-integrate-not-invent.md
       - "0002 — Plain StateGraph supervisor": decisions/0002-plain-stategraph-supervisor.md

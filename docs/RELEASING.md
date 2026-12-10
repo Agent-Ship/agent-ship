@@ -252,6 +252,7 @@ the same owner/repo/workflow and differ only by **environment**:
 | `agentship-observability` | `pypi-agentship-observability` | `testpypi-agentship-observability` |
 | `agentship-cli` | `pypi-agentship-cli` | `testpypi-agentship-cli` |
 | `agentship-voice` | `pypi-agentship-voice` | `testpypi-agentship-voice` |
+| `agentship-learning` | `pypi-agentship-learning` | `testpypi-agentship-learning` |
 | `agentship-sdk` | `pypi-agentship-sdk` | `testpypi-agentship-sdk` |
 
 Owner `Agent-Ship`, repository `agent-ship`, workflow `release.yml` for every row.
@@ -300,6 +301,7 @@ Checked 2026-09-27 against both indexes.
 |---|---|---|
 | The original six | ✅ `0.0.2` live; `0.0.1` yanked | ✅ `0.0.1`, `0.0.2` |
 | `agentship-voice` | ❌ never published — name unclaimed | ❌ never published — name unclaimed |
+| `agentship-learning` | ❌ never published — name unclaimed | ❌ never published — name unclaimed |
 
 `agentship-voice` joined the lockstep set in `0.0.3`, which was never released, so it has never
 been uploaded anywhere. `release.yml` publishes it on every tag, and a tag cannot publish a
@@ -314,6 +316,8 @@ project whose trusted publisher does not exist.
 - [ ] **The same on PyPI** (<https://pypi.org/manage/account/publishing/>), environment
       `pypi-agentship-voice`, `target: pypi`. PyPI versions are immutable, so claim the name with
       the version you are about to release, or with a `0.0.3rc1`, never with a throwaway.
+- [ ] **The same for `agentship-learning`** (environments `testpypi-agentship-learning` and
+      `pypi-agentship-learning`); it joined the lockstep set after `0.0.4`.
 - [ ] **Rehearse** — Actions → Release → Run workflow, `target: testpypi`, `packages: all`.
 
 TestPyPI versions are immutable too, so a rehearsal burns the number it publishes. Rehearse

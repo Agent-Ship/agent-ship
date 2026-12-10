@@ -66,7 +66,8 @@ jobs:
             -e packages/agentship-eval \
             -e packages/agentship-cli \
             -e packages/agentship-sdk \
-            -e 'packages/agentship-voice[all]'
+            -e 'packages/agentship-voice[all]' \
+            -e packages/agentship-learning
           pip install -r requirements-dev.txt
 
       - name: Lint
@@ -112,7 +113,7 @@ jobs:
         run: |
           for pkg in agentship-core agentship-langgraph agentship-service \
                      agentship-observability agentship-eval agentship-cli \
-                     agentship-sdk agentship-voice; do
+                     agentship-sdk agentship-voice agentship-learning; do
             python -m build --outdir dist "packages/$pkg"
           done
           ls -l dist
@@ -143,7 +144,8 @@ jobs:
             "$(resolve agentship_eval)" \
             "$(resolve agentship_cli)" \
             "$(resolve agentship_sdk)" \
-            "$(resolve agentship_voice)[all]"
+            "$(resolve agentship_voice)[all]" \
+            "$(resolve agentship_learning)"
           /tmp/clean/bin/pip install -r requirements-dev.txt
 
       # Without this the job could pass by importing the source tree and prove nothing.

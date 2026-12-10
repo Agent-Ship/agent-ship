@@ -19,7 +19,8 @@ venv:
 install:
 	$(PIP) install -e packages/agentship-core -e packages/agentship-langgraph \
 		-e packages/agentship-service -e packages/agentship-cli \
-		-e packages/agentship-observability -e packages/agentship-eval
+		-e packages/agentship-observability -e packages/agentship-eval \
+		-e packages/agentship-learning
 
 # Run the full offline test suite across every package + the conformance matrix.
 test:

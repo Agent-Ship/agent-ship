@@ -59,6 +59,10 @@ eval = [
 voice = [
     "agentship-voice==0.0.4",
 ]
+# Continual learning from traces: datasets, the eval gate, approval and promotion.
+learning = [
+    "agentship-learning==0.0.4",
+]
 
 # Everything real above, aggregated. Grows as the placeholders gain deps.
 all = [
@@ -68,6 +72,7 @@ all = [
     "agentship-observability==0.0.4",
     "agentship-eval==0.0.4",
     "agentship-voice==0.0.4",
+    "agentship-learning==0.0.4",
 ]
 
 # Meta-package: no modules of its own, just dependencies.
