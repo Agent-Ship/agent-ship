@@ -79,9 +79,24 @@ def model_span(model_id: str | None) -> str:
 
 SPAN_GUARDRAIL_INPUT = "guardrail.input"
 SPAN_GUARDRAIL_OUTPUT = "guardrail.output"
+SPAN_GUARDRAIL_TOOL_RESULT = "guardrail.tool_result"
 SPAN_MEMORY_RECALL = "memory.recall"
 SPAN_MEMORY_WRITE = "memory.write"
 SPAN_OUTPUT_VALIDATE = "output.validate"
+
+#: Guardrail attributes (P07). A ``guardrail.input``/``guardrail.output`` span carries the
+#: checks that ran, the categories that fired, and the decision taken. Categories only —
+#: never the matched text: a trace store must not become the leak a guardrail exists to
+#: prevent (the same rule the PHI gate applies to user ids, §4.6).
+AS_GUARDRAIL_CHECKS = "agentship.guardrail.checks"  # names of the checks run at this stage
+AS_GUARDRAIL_TOOL = (
+    "agentship.guardrail.tool"  # the tool whose result was checked (tool_result stage)
+)
+AS_GUARDRAIL_DECISION = (
+    "agentship.guardrail.decision"  # "pass" | "redact" | "block" | "log" | "skipped"
+)
+AS_GUARDRAIL_FINDINGS = "agentship.guardrail.findings"  # categories that fired, e.g. "pii.email"
+AS_GUARDRAIL_REDACTED = "agentship.guardrail.redacted"  # true when text was rewritten
 
 #: One spoken turn: the human stopped talking, and the agent finished answering. The root of a
 #: voice trace, with the ordinary ``agent <name>`` span as its child — so a voice turn and a REST

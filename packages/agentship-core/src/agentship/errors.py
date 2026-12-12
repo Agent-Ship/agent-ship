@@ -120,3 +120,28 @@ class A2AUnavailable(AgentShipError):
     #: A transport failure is worth retrying; the flag lets callers branch without
     #: string-matching the message.
     retryable = True
+
+
+class GuardrailViolation(AgentShipError):
+    """A content check blocked a turn (P07 guardrails, fail-closed).
+
+    Raised by :class:`~agentship.guardrails.GuardrailsMiddleware` when a check with
+    action ``block`` fires — on the caller's input (stage ``"input"``) or on the
+    agent's output (stage ``"output"``). Carries the *categories* that fired (e.g.
+    ``["pii.email", "injection.ignore_previous_instructions"]``), never the matched
+    text: the exception message is what the service puts in an error body and what a
+    stream turns into an error frame, and echoing a user's PII or an injection
+    payload back through either would defeat the rail. The service maps this to
+    **422** with code ``guardrail_violation``.
+    """
+
+    def __init__(self, stage: str, categories: list[str], *, guardrail: str | None = None) -> None:
+        """Record which stage fired and which categories blocked; never the matched text."""
+        self.stage = stage
+        self.categories = list(categories)
+        self.guardrail = guardrail
+        where = f" at the {stage} stage" if stage else ""
+        who = f" ({guardrail})" if guardrail else ""
+        super().__init__(
+            f"blocked{where} by guardrail{who}: {', '.join(self.categories) or 'unknown'}"
+        )

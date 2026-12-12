@@ -24,6 +24,39 @@ they were written before the project cut tagged releases.
 ## [Unreleased]
 
 ### Added
+- **Guardrails — content checks at the turn's seams (P07).** A `guardrails:` block declares
+  what to check (`pii_patterns`, `injection_heuristics`, your own `pattern` regexes, `length`
+  ceilings), where (`input` / `output`), and what happens on a hit (`block`, `redact`, `log`).
+  Four vendor-free detectors ship with the core — no provider, no network, no model download —
+  and the `GUARDRAILS` registry takes adapters (Presidio, NeMo, a model-based classifier) by
+  entry point, the same mechanism as engines and models. Findings carry categories and spans,
+  never the matched text: not on the trace, not in the 422, not in a stream's error frame —
+  asserted on the wire, because a rail that echoes what it caught is the leak it exists to
+  prevent. A check that breaks fails the turn closed unless the spec says
+  `on_check_error: allow`; an unknown guardrail name or a bad option fails the *build*, where
+  `verify` and `serve` catch it before a port binds. Output checks hold the stream until the
+  aggregate is checked — a clean turn keeps its token-by-token granularity, a blocked turn
+  emits nothing of the answer. `tool_result` — the seam indirect injection actually arrives
+  through — is enforced on LangGraph (native and MCP tools alike, a blocked result degrading
+  to a model-readable refusal rather than a crashed turn), declared as a capability, refused
+  by the gate on an engine that has not wired it, and pinned by a conformance cell (ADR 0012).
+  Guard decisions also ride the stream: one `guard` frame (`{stage, verdict, validator}`) per
+  check that ran at the input/output seams, ahead of the answer — the event type the v1
+  vocabulary declared from the start and Studio already knew how to render, now actually
+  emitted. `block` speaks through the error channel — a stream's error frame carries
+  `code: guardrail_violation`, the stage and the categories, like the 422 does; the frames
+  never carry matched text. A blocked or redacted answer is also corrected in the
+  conversation history, so the next turn cannot be talked into repeating it.
+- **Guardrails adapters — the registry's first real consumer.** `agentship-guardrails` is a new
+  sibling package (`pip install "agentship-sdk[guardrails]"`) shipping `presidio_pii`: Presidio's
+  pattern+NER PII analyzer behind the same port, so its results become the same `Finding`s —
+  category and span, never matched text — and run through the same action semantics at all three
+  seams. The model is a deployment decision, not a silent default: `en_core_web_sm` (~12 MB) is
+  the default, the 500 MB `en_core_web_lg` is named in the spec, and a missing model fails the
+  *build* with the exact install command — checked before Presidio's loader sees it, because
+  that loader auto-downloads, and on a bad model name exits the process from inside spaCy's CLI.
+  A guardrail must not take the host down over a spec typo. Not part of `[starter]`: a new user's
+  first agent should not pay for a spaCy model.
 - **Image models have a vendor-free port.** `agentship.media.ImageModel` turns a prompt into
   `GeneratedImage` values (bytes, MIME type, size, model, revised prompt, cost), picked by a
   `provider/model` string through the `IMAGE_MODELS` registry. `fake/<anything>` draws

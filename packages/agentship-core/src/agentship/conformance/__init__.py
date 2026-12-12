@@ -44,7 +44,7 @@ from pydantic import BaseModel
 from agentship.engines.base import ENGINES, EngineCapabilities
 from agentship.errors import CapabilityError
 from agentship.runtime import RunnableAgent, build_agent
-from agentship.spec import AgentSpec, MemberSpec
+from agentship.spec import AgentSpec, GuardrailsSpec, MemberSpec
 
 
 @dataclass(frozen=True)
@@ -146,6 +146,26 @@ async def _prove_tool_calling(agent: RunnableAgent | None) -> None:
     assert bound, (
         f"engine {agent.spec.engine!r} declares tool_calling but bound no tools for a spec that "
         f"declares one — implement tool resolution/execution or set tool_calling back to False"
+    )
+
+
+async def _prove_tool_result_guardrails(agent: RunnableAgent | None) -> None:
+    """Positive cell for ``tool_result_guardrails``: the engine wired the guard into its tools.
+
+    Build-time contract: a spec that declares a ``tool_result``-stage check on a
+    declaring engine produces a compiled artifact carrying an *active* tool-result
+    guard — the engine accepted the request and wired enforcement into its tool
+    wrapper rather than dropping the checks. The full block/redact/log behaviour on
+    a real tool result is proven per-engine in its suite (the tool demo slice); this
+    cell pins the wiring offline. An engine that declared the capability but built
+    no guard fails here, catching the over-claim.
+    """
+    assert agent is not None
+    guard = getattr(agent.compiled, "tool_result_guard", None)
+    assert guard is not None and guard.active, (
+        f"engine {agent.spec.engine!r} declares tool_result_guardrails but built no active "
+        f"tool-result guard for a spec that declared one — wire the guard into the tool "
+        f"wrapper or set tool_result_guardrails back to False"
     )
 
 
@@ -258,6 +278,24 @@ CAPABILITIES: tuple[Capability, ...] = (
             name="cell", engine=engine, model="x", tools=["calculator"]
         ),
         prove=_prove_tool_calling,
+    ),
+    Capability(
+        name="tool_result_guardrails",
+        declared=lambda caps: caps.tool_result_guardrails,
+        # No `tools:` in the request spec on purpose: the negative cell must fail on
+        # *this* capability, not on an earlier one (an engine without tool_calling
+        # would reject the tools first, and the cell would pass for the wrong reason).
+        # A tool_result check is meaningful with or without tools — the gate keys on
+        # the declaration, enforcement on the engine's wrapper.
+        request_spec=lambda engine: AgentSpec(
+            name="cell",
+            engine=engine,
+            model="x",
+            guardrails=GuardrailsSpec(
+                checks=[{"guardrail": "pii_patterns", "stages": ["tool_result"]}]
+            ),
+        ),
+        prove=_prove_tool_result_guardrails,
     ),
     Capability(
         name="hitl",

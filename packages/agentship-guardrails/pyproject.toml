@@ -1,0 +1,25 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "agentship-guardrails"
+version = "0.0.4"
+description = "AgentShip guardrails adapters — best-of-breed content checkers behind the agentship.guardrails registry. First adapter: Presidio PII screening (patterns + spaCy NER), span-level findings, redactable, build-time model checks."
+readme = "README.md"
+requires-python = ">=3.13"
+license = "Apache-2.0"
+# presidio-analyzer is the product here, not an optional extra: the package exists to
+# put Presidio behind the guardrail port. The spaCy *model* is deliberately NOT a
+# dependency — spaCy models are not on PyPI and the right one is a deployment choice;
+# the adapter fails the build with the exact install command when one is missing.
+dependencies = [
+    "agentship-core==0.0.4",
+    "presidio-analyzer>=2.2,<3",
+]
+
+[project.entry-points."agentship.guardrails"]
+presidio_pii = "agentship_guardrails.presidio_pii:PresidioPii"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/agentship_guardrails"]

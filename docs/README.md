@@ -157,12 +157,19 @@ its changelog entry and its decision record all land.
 | [Voice](capabilities/voice.md) | <span class="as-pill as-pill--partial">shipped · LiveKit unproven live</span> |
 | [Durable resume](capabilities/durable-resume.md) | <span class="as-pill as-pill--partial">seam only</span> |
 | [Agent gateway / A2A](capabilities/agent-gateway-a2a.md) | <span class="as-pill as-pill--partial">partial</span> |
+| [Guardrails](capabilities/guardrails.md) | <span class="as-pill as-pill--pass">shipped · baseline + Presidio</span> |
 | Long-term memory | <span class="as-pill as-pill--open">not started</span> |
 
 **Durable resume** is the one to read carefully: the seam is built and tested, but there is no
 proof yet that a run killed mid-execution resumes to an identical result. That test exists and
 is marked as expected-to-fail rather than deleted. **Voice on LiveKit** is unit-tested and has
-never been run against a live room. Both are labelled this way everywhere, on purpose — the
+never been run against a live room. **Guardrails** ships pattern-level detectors — the baseline,
+named for exactly what they match — and the registry's first adapter: `agentship-guardrails` puts
+Presidio (NER-grade PII) behind the same port, and a missing spaCy model fails the build with the
+install command, not the first user's turn. `tool_result` — the seam indirect injection arrives
+through — is enforced where the engine declares it: LangGraph does, the gate refuses it elsewhere
+(ADR 0012).
+All three are labelled this way everywhere, on purpose — the
 whole point of a framework that checks its own claims is losing the right to round up.
 
 ## Why it is built this way

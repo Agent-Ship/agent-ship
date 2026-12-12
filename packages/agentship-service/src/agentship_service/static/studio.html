@@ -1359,7 +1359,7 @@ function statusFor(type, data) {
   if (type === "reasoning") return "Thinking\u2026";
   if (type === "tool_call") return "Calling " + (data.tool || "a tool") + "\u2026";
   if (type === "tool_result") return "Reading " + (data.tool || "tool") + " result\u2026";
-  if (type === "guard") return "Checking output\u2026";
+  if (type === "guard") return "Checking " + (data.stage || "output") + (data.validator ? " (" + data.validator + ")" : "") + "\u2026";
   // Answer text has started arriving, so the work is done being invisible.
   if (type === "token" || type === "content") return "";
   return null;   // null = not a status-bearing frame; leave whatever is showing

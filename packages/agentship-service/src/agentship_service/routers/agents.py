@@ -21,6 +21,7 @@ from fastapi import APIRouter, Depends
 from sse_starlette.sse import EventSourceResponse
 
 from ..context import current_trace_id
+from ..errors import stream_error_data
 from ..middleware import get_caller, require_scope
 from ..models.v1 import (
     AgentCard,
@@ -248,7 +249,7 @@ async def stream(
                 type(exc).__name__,
                 exc,
             )
-            yield sse(StreamEvent(type="error", seq=seq, data={"detail": str(exc)}))
+            yield sse(StreamEvent(type="error", seq=seq, data=stream_error_data(exc)))
         else:
             elapsed = (time.monotonic() - started) * 1000
             logger.info(

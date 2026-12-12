@@ -15,6 +15,7 @@ from agentship.errors import (
     AuthError,
     CapabilityError,
     EngineNotFoundError,
+    GuardrailViolation,
     ModelError,
     ResumeError,
     SpecError,
@@ -99,6 +100,38 @@ def _model_error(request: Request, exc: ModelError) -> JSONResponse:
     return problem_response(status=502, title="Bad Gateway", code="model_error", detail=str(exc))
 
 
+def _guardrail_violation(request: Request, exc: GuardrailViolation) -> JSONResponse:
+    """A content check blocked the turn → 422, carrying the fired categories.
+
+    Both stages map here: an input block is the caller's message refusing to pass the
+    rail, and an output block is the agent's answer refusing to be delivered — the
+    client cannot act on either by retrying the same bytes, and 422 says "the content
+    was understood and not accepted" without pretending the server broke. The detail
+    is the exception's message, which names the stage and the categories that fired
+    and never the matched text: :class:`GuardrailViolation` is constructed without
+    it, so an error response cannot echo a user's PII or an injection payload back
+    at the client — the one way a guardrail could become the leak it exists to stop.
+    """
+    return problem_response(
+        status=422, title="Unprocessable Entity", code="guardrail_violation", detail=str(exc)
+    )
+
+
+def stream_error_data(exc: BaseException) -> dict:
+    """The ``data`` of a stream's terminal ``error`` frame for ``exc``.
+
+    A stream has already sent its 200 when a turn fails, so the frame is the only
+    channel left — and a free-text ``detail`` alone makes a client string-match to tell
+    "the rail refused this" from "the server broke". A guardrail block therefore
+    carries the same ``code`` the non-stream 422 does, plus its stage and categories
+    (never the matched text; :class:`GuardrailViolation` is built without it).
+    """
+    data: dict = {"detail": str(exc)}
+    if isinstance(exc, GuardrailViolation):
+        data.update(code="guardrail_violation", stage=exc.stage, categories=exc.categories)
+    return data
+
+
 def _agentship_error(request: Request, exc: AgentShipError) -> JSONResponse:
     """Any other known harness error → 500, with its actionable message (no internals)."""
     return problem_response(
@@ -176,6 +209,7 @@ def install_error_handlers(app: FastAPI) -> None:
     app.add_exception_handler(ResumeError, _resume_error)
     app.add_exception_handler(CapabilityError, _capability_error)
     app.add_exception_handler(ModelError, _model_error)
+    app.add_exception_handler(GuardrailViolation, _guardrail_violation)
     # SpecError / EngineNotFoundError are server-side misconfig → generic 500 via the base.
     app.add_exception_handler(SpecError, _agentship_error)
     app.add_exception_handler(EngineNotFoundError, _agentship_error)
