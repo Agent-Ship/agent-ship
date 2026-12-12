@@ -74,6 +74,14 @@ class EngineCapabilities(BaseModel):
     live_bidi: bool = False
     #: Whether the engine can coordinate a multi-agent team (members).
     multi_agent: bool = False
+    #: Whether the engine enforces guardrail checks at the ``tool_result`` seam —
+    #: its tool wrapper vets what tools bring back before the model sees it. The
+    #: middleware's input/output checks need no declaration (they wrap the turn on
+    #: every engine); tool-result enforcement is engine work, so it is declared and
+    #: proved like every other capability — and a spec that declares a
+    #: ``tool_result`` check on an engine that does not is rejected at build, never
+    #: silently dropped.
+    tool_result_guardrails: bool = False
 
     def assert_supports(self, cap: str, value: object = True) -> None:
         """Raise :class:`CapabilityError` unless this engine declares ``cap == value``.
@@ -99,6 +107,10 @@ class EngineCapabilities(BaseModel):
         - ``streaming`` → ``streaming``
         - ``output_schema`` (a declared schema) → ``structured_output != "none"``
         - ``members`` (a declared team) → ``multi_agent``
+        - ``guardrails`` checks declaring the ``tool_result`` stage → ``tool_result_guardrails``
+          (the middleware's input/output checks need no declaration; tool-result
+          enforcement is engine work, so a check nobody enforces fails here instead of
+          being silently dropped)
         - ``durability`` (other than ``"none"``) → the engine's ``durability`` must **match**
           the requested mode (a ``checkpoint`` spec needs a ``checkpoint`` engine, a
           ``workflow`` spec a ``workflow`` engine — they select different resume methods)
@@ -127,6 +139,18 @@ class EngineCapabilities(BaseModel):
                 f"tools/MCP servers — use a tool-calling engine or remove the `tools`/`mcp` "
                 f"fields so they are not silently dropped"
             )
+        if spec.guardrails is not None and not self.tool_result_guardrails:
+            tool_result_checks = [
+                check.guardrail for check in spec.guardrails.checks if "tool_result" in check.stages
+            ]
+            if tool_result_checks:
+                raise CapabilityError(
+                    f"engine {spec.engine!r} does not enforce guardrails at the tool_result "
+                    f"seam, but the spec declares tool_result checks "
+                    f"({', '.join(tool_result_checks)}) — use an engine with "
+                    f"tool_result_guardrails, or move the checks to input/output so they are "
+                    f"not silently dropped"
+                )
         if spec.durability != "none" and spec.durability != self.durability:
             engine_mode = (
                 "no durable execution"

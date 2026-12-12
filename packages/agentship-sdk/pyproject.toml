@@ -55,6 +55,12 @@ observability = [
 voice = [
     "agentship-voice==0.0.4",
 ]
+# Content checks at the turn's seams: the kernel's port, registry and built-ins ship in
+# agentship-core; this extra pulls the adapter package (Presidio PII screening today).
+# Not part of [starter] — a new user's first agent should not pay for a spaCy model.
+guardrails = [
+    "agentship-guardrails==0.0.4",
+]
 
 # Everything real above, aggregated. Grows as the placeholders gain deps.
 all = [
@@ -63,6 +69,7 @@ all = [
     "agentship-service==0.0.4",
     "agentship-observability==0.0.4",
     "agentship-voice==0.0.4",
+    "agentship-guardrails==0.0.4",
 ]
 
 # Meta-package: no modules of its own, just dependencies.

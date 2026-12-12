@@ -13,8 +13,10 @@ from .errors import (
     AgentShipError,
     CapabilityError,
     EngineNotFoundError,
+    GuardrailViolation,
     SpecError,
 )
+from .guardrails import GUARDRAILS, Finding, Guardrail, redact_text
 from .middleware import Middleware
 from .primitives.model_router import (
     DefaultModelRouter,
@@ -22,7 +24,17 @@ from .primitives.model_router import (
     resolve_model_router,
 )
 from .runtime import RunnableAgent, build_agent
-from .spec import AgentSpec, MemberSpec, ModelParams, ObservabilitySpec, load_spec, resolve_code
+from .spec import (
+    AgentSpec,
+    GuardrailCheckSpec,
+    GuardrailsSpec,
+    GuardrailStage,
+    MemberSpec,
+    ModelParams,
+    ObservabilitySpec,
+    load_spec,
+    resolve_code,
+)
 
 __all__ = [
     "AgentSpec",
@@ -50,4 +62,12 @@ __all__ = [
     "SpecError",
     "CapabilityError",
     "EngineNotFoundError",
+    "GuardrailViolation",
+    "GUARDRAILS",
+    "Finding",
+    "Guardrail",
+    "redact_text",
+    "GuardrailsSpec",
+    "GuardrailCheckSpec",
+    "GuardrailStage",
 ]

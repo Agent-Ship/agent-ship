@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Any
 from .context import Caller, RunContext, RunMode, current_run
 from .engines.base import ENGINES, Event, Result, ResumeToken, assert_spec_supported
 from .errors import CapabilityError, EngineNotFoundError, ResumeError, SpecError
+from .guardrails.middleware import GuardrailsMiddleware
 from .observability import (
     NoOpObserver,
     Observer,
@@ -313,6 +314,12 @@ class RunnableAgent:
                     result = await self.engine.resume(
                         self.compiled, token, ctx, resume_value=resume_value
                     )
+                    # The resumed turn produces an answer like any other, so the output
+                    # half of the middleware pipeline runs over it (reverse order, same
+                    # as :meth:`run`). There is no input half: a resume carries the
+                    # human's decision, not a new user message.
+                    for mw in reversed(self.middlewares):
+                        result = await mw.on_response(ctx, result)
                 except BaseException:
                     root.set_attribute(semconv.AS_STATUS, "error")
                     raise
@@ -327,6 +334,51 @@ class RunnableAgent:
                 current_observer.reset(observer_token)
             except ValueError:  # pragma: no cover - defensive; set/reset share a frame
                 current_observer.set(None)
+
+    def _wants_buffered_output(self) -> bool:
+        """Whether any build-time middleware needs the stream held (see ``Middleware``)."""
+        return any(getattr(mw, "wants_buffered_output", False) for mw in self.middlewares)
+
+    async def _check_stream_output(
+        self, middlewares: Sequence[Middleware], ctx: RunContext, held: list[Event]
+    ) -> list[Event]:
+        """Run the output half of the pipeline over a buffered stream's aggregate.
+
+        The held content events are joined into a :class:`Result`, pushed through
+        ``on_response`` in reverse (the same contract :meth:`run` keeps), and the
+        events come back: unchanged when nothing fired or nothing was rewritten — so
+        a clean guarded stream keeps its token-by-token shape — or with the checked
+        text standing in for the content stream when a guardrail rewrote it. The
+        output seam's ``guard`` decision frames are drained here and lead the stream:
+        a client sees what the rail decided before it sees the answer. A block raises
+        out of ``on_response`` and the held events are never emitted: the client sees
+        the error frame and none of the answer.
+        """
+        text = "".join(str(event.data) for event in held if event.type == "content")
+        result = Result(output=text)
+        for mw in reversed(middlewares):
+            result = await mw.on_response(ctx, result)
+        # The output seam's decisions ride ahead of the answer — same ``guard``
+        # frames the input seam emitted in :meth:`stream`. Drained here because this
+        # is the only path output checks run on (``wants_buffered_output``).
+        guard_frames = [Event(type="guard", data=decision) for decision in ctx.guard_events]
+        ctx.guard_events.clear()
+        if result.output == text:
+            return guard_frames + held
+        checked = "" if result.output is None else str(result.output)
+        rewritten: list[Event] = []
+        inserted = False
+        for event in held:
+            if event.type == "content":
+                if not inserted:
+                    rewritten.append(Event(type="content", data=checked))
+                    inserted = True
+                continue  # the remaining content events are subsumed by the checked text
+            rewritten.append(event)
+        if not inserted:
+            # No content event to stand in for — the checked text opens the stream.
+            rewritten.insert(0, Event(type="content", data=checked))
+        return guard_frames + rewritten
 
     async def stream(
         self,
@@ -368,8 +420,32 @@ class RunnableAgent:
                 try:
                     for mw in self.middlewares:
                         await mw.on_request(ctx)
-                    async for event in self.engine.stream(self.compiled, ctx.input_text, ctx):
-                        yield event
+                    # Surface the input seam's guardrail decisions before any engine
+                    # event: one ``guard`` frame per check that ran, so a client
+                    # (Studio) can show the rail ran — and what it decided — instead
+                    # of guessing. A ``block`` never lands here: it raised out of
+                    # ``on_request``, and the error channel already carries it.
+                    for decision in ctx.guard_events:
+                        yield Event(type="guard", data=decision)
+                    ctx.guard_events.clear()
+                    if self._wants_buffered_output():
+                        # An output guard that can block or rewrite needs the complete
+                        # answer before anything reaches the client, so the turn's events
+                        # are held, the aggregate checked through the same on_response
+                        # hooks :meth:`run` uses, and only then emitted. A clean turn
+                        # passes its events through untouched — granularity survives
+                        # whenever the rail finds nothing to say.
+                        held = [
+                            event
+                            async for event in self.engine.stream(
+                                self.compiled, ctx.input_text, ctx
+                            )
+                        ]
+                        for event in await self._check_stream_output(self.middlewares, ctx, held):
+                            yield event
+                    else:
+                        async for event in self.engine.stream(self.compiled, ctx.input_text, ctx):
+                            yield event
                 except GeneratorExit:
                     # The caller stopped early (disconnect / break / GC). Not a failure, so
                     # on_error is not fired and the span stays "ok"; context is still restored.
@@ -503,6 +579,24 @@ def build_agent(
     # an engine that never implements custom authoring keeps the plain, two-arg
     # ``build(spec)`` contract and needs no change to opt out of the seam.
     compiled = engine.build(spec, authored) if authored is not None else engine.build(spec)
+    # Guardrails (P07) wrap the whole pipeline, so they are prepended: input is
+    # checked before any other middleware sees the request, output after every
+    # other middleware has produced the final result. Resolving the spec's checks
+    # happens here — an unknown guardrail name or a bad option fails the build,
+    # which is also where ``agentship verify`` and ``serve`` catch them.
+    if spec.guardrails is not None and spec.guardrails.checks:
+        # Bound to this agent's compiled artifact so the middleware can make history
+        # match what the client got when an output check blocks or redacts.
+        # (An engine without the verb keeps no history to correct — same rule as
+        # :meth:`RunnableAgent.amend_history`.)
+        async def _amend_history(ctx: RunContext, text: str) -> bool:
+            amend = getattr(engine, "amend_conversation", None)
+            return False if amend is None else await amend(compiled, ctx, text)
+
+        middlewares = (
+            GuardrailsMiddleware(spec.guardrails, amend_history=_amend_history),
+            *middlewares,
+        )
     # An explicit observer wins; otherwise honour the spec's declarative observability block.
     if observer is None:
         observer = resolve_observer(spec.observability)

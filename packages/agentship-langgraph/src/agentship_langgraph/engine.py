@@ -26,6 +26,7 @@ from typing import TYPE_CHECKING, Annotated, Any, ClassVar
 
 from agentship.engines.base import Engine, EngineCapabilities, Event, Result, ResumeToken
 from agentship.errors import CapabilityError, ResumeError
+from agentship.guardrails.tool_result import ToolResultGuard
 from agentship.observability import NoOpObserver, get_observer, tracing_callback_installed
 from agentship.thread_lock import resolve_thread_lock
 from langchain_core.messages import (
@@ -193,6 +194,7 @@ class _CompiledAgent:
         bound_tools: list[str] | None = None,
         internal_nodes: frozenset[str] = frozenset(),
         mcp_servers: dict[str, str] | None = None,
+        tool_result_guard: Any = None,
     ) -> None:
         """Bind the compiled graph, the optional system prompt, model id, and durability.
 
@@ -226,6 +228,10 @@ class _CompiledAgent:
         self.bound_tools = bound_tools or []
         self.internal_nodes = internal_nodes
         self.mcp_servers = mcp_servers or {}
+        #: The agent's tool_result guard when its spec declares tool_result checks
+        #: (``None`` otherwise) — makes the ``tool_result_guardrails`` capability
+        #: inspectable on the built artifact, which is what the conformance cell checks.
+        self.tool_result_guard = tool_result_guard
 
     @property
     def builder(self) -> Any:
@@ -262,8 +268,10 @@ class LangGraphEngine(Engine):
     a LangGraph saver, so a crashed run resumes to an identical result through
     :meth:`resume`), ``tool_calling`` (declared tools/MCP servers are resolved and
     bound into the graph), ``multi_agent`` (a declarative ``members:`` spec compiles
-    a real supervisor team), and ``hitl="interrupt"`` (a durable graph node may call
-    ``interrupt()`` to pause for human approval and be resumed with the decision).
+    a real supervisor team), ``tool_result_guardrails`` (the spec's ``tool_result``
+    guard checks are vetted in the tool wrappers, native and MCP alike), and
+    ``hitl="interrupt"`` (a durable graph node may call ``interrupt()`` to pause for
+    human approval and be resumed with the decision).
     Structured output remains **not** implemented, so it stays off
     (``structured_output="none"``) and the capability gate rejects any spec that asks
     for it. The model is resolved via
@@ -278,6 +286,7 @@ class LangGraphEngine(Engine):
         durability="checkpoint",
         multi_agent=True,
         tool_calling=True,
+        tool_result_guardrails=True,
         hitl="interrupt",
     )
 
@@ -312,7 +321,11 @@ class LangGraphEngine(Engine):
         # {tool_name: mcp_server_name} for whatever the MCP servers supplied, so a tool span can
         # name the server it actually called instead of looking like local code.
         mcp_servers: dict[str, str] = {}
-        tools = self._resolve_tools(spec, mcp_servers)
+        # The spec's tool_result guard checks, resolved once here (P07): None when the
+        # spec declares none. The wrappers vet every tool result through it — native and
+        # MCP alike — so indirect injection is screened where it actually arrives.
+        tool_guard = ToolResultGuard.for_spec(spec.guardrails)
+        tools = self._resolve_tools(spec, mcp_servers, tool_guard)
         # The default single-node graph and custom-authored graphs consume the
         # ``messages`` the run loop seeds, so the engine must seed the system prompt
         # for them. Templates (``single``/``graph``/``autonomous``) build on
@@ -370,6 +383,7 @@ class LangGraphEngine(Engine):
             members=members,
             bound_tools=[t.name for t in tools],
             mcp_servers=mcp_servers,
+            tool_result_guard=tool_guard,
             # BOTH supervisor paths, which is the bit I got wrong twice. A code-authored
             # supervisor declares `internal_nodes` on itself but has no `spec.members`; a
             # declarative one has `spec.members` but never constructs a SupervisorAgent, so
@@ -399,7 +413,12 @@ class LangGraphEngine(Engine):
         params = spec.params.model_dump(exclude_none=True) if spec.params else {}
         return models.resolve_model(model_id, **params)
 
-    def _resolve_tools(self, spec: AgentSpec, mcp_servers: dict[str, str] | None = None) -> list:
+    def _resolve_tools(
+        self,
+        spec: AgentSpec,
+        mcp_servers: dict[str, str] | None = None,
+        tool_guard: Any = None,
+    ) -> list:
         """Resolve ``spec.tools`` references into bound LangChain tools (Phase 03 · C1).
 
         ``mcp_servers``, when given, is filled in with ``{tool_name: server_name}`` for every tool
@@ -427,7 +446,7 @@ class LangGraphEngine(Engine):
             mcp_servers = {}
         confirm = spec.confirm_writes
         tools = [
-            to_langchain_tool(resolve_tool(ref), confirm_writes=confirm)
+            to_langchain_tool(resolve_tool(ref), confirm_writes=confirm, tool_guard=tool_guard)
             for ref in (spec.tools or [])
         ]
         if spec.mcp:
@@ -445,7 +464,7 @@ class LangGraphEngine(Engine):
                 # indistinguishable to the agent, including when they fail.
                 for discovered in discover_mcp_tools_sync({server_name: server_spec}):
                     mcp_servers[discovered.name] = server_name
-                    tools.append(survive_tool_errors(discovered))
+                    tools.append(survive_tool_errors(discovered, tool_guard=tool_guard))
         if spec.allowed_tools is not None:
             allow = set(spec.allowed_tools)
             before = {t.name for t in tools}

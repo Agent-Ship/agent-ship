@@ -25,6 +25,7 @@ from agentship.errors import AuthError
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
 from ..context import current_caller
+from ..errors import stream_error_data
 from ..models.v1 import StreamEvent
 from ._common import frame_data, frame_type
 
@@ -84,7 +85,7 @@ async def _run_turn(websocket: WebSocket, agent, caller, message: dict) -> None:
         raise
     except Exception as exc:  # noqa: BLE001 — surface a stream failure as an error frame
         await websocket.send_json(
-            StreamEvent(type="error", seq=seq, data={"detail": str(exc)}).model_dump()
+            StreamEvent(type="error", seq=seq, data=stream_error_data(exc)).model_dump()
         )
 
 

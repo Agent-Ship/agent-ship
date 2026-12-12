@@ -1,0 +1,31 @@
+# A support agent with content checks at all three turn seams (P07 guardrails).
+#
+# Four checks, three actions:
+#   - pii_patterns blocks a turn whose input or answer carries PII or a secret shape,
+#     and vettes what the tools bring back (the seam indirect injection arrives on)
+#   - injection_heuristics screens input AND tool results — the two places injection
+#     is read from; the agent's own answer is not where it arrives
+#   - the operator's own `pattern` rule redacts internal codes instead of blocking
+#
+# A blocked *tool result* degrades to a model-readable refusal — the turn survives and
+# the poisoned text never enters the model's context. Findings name categories, never
+# the matched text — on the trace, in the 422, and in a stream's error frame.
+# See docs/capabilities/guardrails.md and ADR 0012.
+name: guarded
+engine: langgraph
+template: single
+model: openai/gpt-4o-mini
+prompt: You are a concise support assistant. Answer in one short sentence.
+tools: [web_search]
+
+guardrails:
+  checks:
+    - pii_patterns
+    - guardrail: injection_heuristics
+      stages: [input, tool_result]
+    - guardrail: pattern
+      action: redact
+      options:
+        patterns:
+          - name: internal-codes
+            regex: "INT-[0-9]{4,}"

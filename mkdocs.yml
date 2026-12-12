@@ -104,6 +104,7 @@ nav:
       - Tools & MCP: capabilities/tools-and-mcp.md
       - Observability: capabilities/observability.md
       - Service & security: capabilities/service-and-security.md
+      - Guardrails: capabilities/guardrails.md
       - Voice: capabilities/voice.md
       - Durable resume: capabilities/durable-resume.md
       - Agent gateway / A2A: capabilities/agent-gateway-a2a.md
@@ -116,6 +117,7 @@ nav:
       - "0005 — Lockstep versioning, tag-triggered releases": decisions/0005-lockstep-versioning-and-tag-triggered-releases.md
       - "0006 — Voice cascade behind one tiny seam": decisions/0006-voice-cascade-behind-one-tiny-seam.md
       - "0008 — Image generation behind a port and a sink": decisions/0008-image-generation-behind-a-port-and-a-sink.md
+      - "0012 — Guardrails behind a port and a registry": decisions/0012-guardrails-behind-a-port-and-a-registry.md
   - Releasing: RELEASING.md
   - Changelog: CHANGELOG.md
 

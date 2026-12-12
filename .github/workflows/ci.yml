@@ -65,7 +65,8 @@ jobs:
             -e 'packages/agentship-observability[phoenix]' \
             -e packages/agentship-cli \
             -e packages/agentship-sdk \
-            -e 'packages/agentship-voice[all]'
+            -e 'packages/agentship-voice[all]' \
+            -e packages/agentship-guardrails
           pip install -r requirements-dev.txt
 
       - name: Lint
@@ -111,7 +112,7 @@ jobs:
         run: |
           for pkg in agentship-core agentship-langgraph agentship-service \
                      agentship-observability agentship-cli agentship-sdk \
-                     agentship-voice; do
+                     agentship-voice agentship-guardrails; do
             python -m build --outdir dist "packages/$pkg"
           done
           ls -l dist

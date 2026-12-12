@@ -139,7 +139,7 @@ flowchart TB
 
   subgraph CORE["agentship-core · imports no vendor"]
     RT["<b>RunnableAgent</b><br/><i>[Runtime]</i><br/>one turn: run / stream / resume"]:::system
-    SEAM["<b>Seams</b><br/><i>[Contracts]</i><br/>auth · tenancy · tools<br/>observability · A2A"]:::system
+    SEAM["<b>Seams</b><br/><i>[Contracts]</i><br/>auth · tenancy · tools<br/>observability · guardrails<br/>A2A"]:::system
     CONF["<b>Conformance matrix</b><br/><i>[Build gate]</i><br/>fails on a capability<br/>declared but not held"]:::system
   end
 
@@ -181,7 +181,7 @@ adapter is the single place that does — so replacing LangGraph is one package,
 no key, which is why the conformance matrix can tell a capability an engine *declares* from one
 it actually *has*.
 
-**Not in this picture, because it is not built yet:** long-term memory, guardrails/PII,
+**Not in this picture, because it is not built yet:** long-term memory,
 sandboxing, evals, and the ADK / Pydantic AI adapters. See [Status](#status).
 
 ---
@@ -195,6 +195,12 @@ and tool calls appear beneath it, not in a separate trace.
 **Tools and MCP.** Built-in tools (`calculator`, `web_search`, `scrape_url`), your own
 Python functions, and any MCP server — stdio or streamable HTTP — through
 `langchain-mcp-adapters`. An MCP tool and a native one are indistinguishable to the graph.
+
+**Guardrails.** A `guardrails:` block declares content checks at the turn's seams —
+PII patterns, injection heuristics, your own regexes, length ceilings — with `block`,
+`redact` or `log` on a hit. Findings name the category, never the matched text; a
+broken check fails the turn closed; adapters (Presidio, NeMo) plug into the same
+registry as engines and models. See [Guardrails](docs/capabilities/guardrails.md).
 
 **Memory and durability.** Short-term conversation memory by default; PostgreSQL
 checkpoints when a run needs to survive a restart. A run that pauses for a human returns a
@@ -251,6 +257,7 @@ Several distributions, released together, one version. Install only what you nee
 | [`agentship-observability`](https://pypi.org/project/agentship-observability/) | The OpenTelemetry pipeline and its exporters |
 | [`agentship-cli`](https://pypi.org/project/agentship-cli/) | `agentship run`, `serve`, `verify`, `doctor`, `init` |
 | `agentship-voice` | The same agent over a live audio stream (Pipecat or LiveKit); first published with `0.0.3` |
+| `agentship-guardrails` | Guardrail adapters — Presidio PII screening behind the same registry; `agentship-sdk[guardrails]` |
 
 `agentship-core` imports no vendor library. That is what keeps the seams honest: the engine
 can be replaced without touching the kernel, and a conformance matrix fails the build if an
@@ -309,8 +316,8 @@ to you (`agentship-sdk==0.0.4`, the latest on PyPI). See
 > `0.0.1`, so a plain `pip install` gets the working one.
 
 **What is built** is the diagram above: the spec, the kernel and its seams, two engines, the
-`/v1` service, the CLI, OpenTelemetry tracing, and voice. **What is not built yet:** long-term
-memory, guardrails/PII, sandboxing, evals, and the ADK / Pydantic AI adapters. The JOSS
+`/v1` service, the CLI, OpenTelemetry tracing, voice, and guardrails. **What is not built
+yet:** long-term memory, sandboxing, evals, and the ADK / Pydantic AI adapters. The JOSS
 figures in [`figures/`](figures/) show the full intended system, not today's tree.
 
 Rebuilt foundation-first: one thin working slice per phase, with tests and a runnable demo

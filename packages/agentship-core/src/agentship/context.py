@@ -16,7 +16,7 @@ has to plumb a tenant. Tenancy is opt-in hardening, never a baseline tax.
 from __future__ import annotations
 
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any
 
@@ -103,6 +103,12 @@ class RunContext:
     #: turn from the same store as its checkpoints. ``None`` outside an engine turn, where a tool
     #: falls back to the in-memory ledger. Typed ``Any`` so this module imports nothing above it.
     idempotency: Any = None
+    #: Guardrail decisions from this turn's checks — ``{stage, verdict, validator}`` dicts,
+    #: appended by the guardrails middleware and drained by ``RunnableAgent.stream`` as
+    #: ``guard`` stream events (Studio renders them as steps). Turn-scoped observation, like
+    #: :attr:`idempotency`: grown per-pillar, never an identity key. ``run()`` never drains
+    #: it — a decision with no stream to surface on lives on the trace span.
+    guard_events: list[dict] = field(default_factory=list)
 
     @property
     def user_id(self) -> str:

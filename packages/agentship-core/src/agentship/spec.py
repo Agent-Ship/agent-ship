@@ -14,7 +14,7 @@ import importlib.util
 import sys
 from collections.abc import Callable
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
@@ -372,6 +372,93 @@ class VoiceSpec(BaseModel):
     fallback_text: str = "Sorry — something went wrong on my end."
 
 
+#: The turn seams a content check can run at. ``input`` and ``output`` are checked
+#: by the middleware on every engine. ``tool_result`` — the seam indirect injection
+#: actually arrives through (what a scraped page or a ticket brought back) — is
+#: engine work: an engine enforces it in its tool wrapper and *declares*
+#: ``tool_result_guardrails``, and the capability gate rejects the check on an
+#: engine that does not, so it is never silently dropped (ADR 0012).
+GuardrailStage = Literal["input", "output", "tool_result"]
+
+
+class GuardrailCheckSpec(BaseModel):
+    """One declared check: which guardrail, at which stages, with which action.
+
+    Authored either as a bare registered name (``- pii_patterns`` — the default
+    ``input``/``output`` stages narrowed to what the guardrail supports, the default
+    ``block`` action) or as a mapping with ``guardrail``/``stages``/``action``
+    /``options``. The name is resolved against the :data:`~agentship.guardrails.GUARDRAILS`
+    registry at build time, not at load: an unknown name fails the build with the list
+    of what *is* registered, so ``agentship verify`` and ``serve`` both catch it before
+    a port binds.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    #: Registered guardrail name (a built-in, or an adapter registered under the
+    #: ``agentship.guardrails`` entry-point group).
+    guardrail: str
+    #: Turn seams this check runs at. Default: input and output — narrowed at build
+    #: time to the ones the guardrail supports when the author did not write them
+    #: (so a bare ``- injection_heuristics`` runs at input). ``tool_result`` is opt-in.
+    stages: list[GuardrailStage] = Field(default_factory=lambda: ["input", "output"])
+    #: What happens when the check fires: ``block`` refuses the turn (the safe default
+    #: and the house culture — a rail that can only log is a rail nobody trusts),
+    #: ``redact`` rewrites the spans out of the text and continues, ``log`` records
+    #: the finding on the trace and lets the turn through (audit-mode rollout).
+    action: Literal["block", "redact", "log"] = "block"
+    #: Guardrail-specific options, validated by the guardrail when the build resolves
+    #: it — so a bad option fails the build, never the first user's turn.
+    options: dict[str, Any] = Field(default_factory=dict)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _accept_bare_name(cls, value: Any) -> Any:
+        """Allow ``- pii_patterns`` as shorthand for ``- {guardrail: pii_patterns}``."""
+        if isinstance(value, str):
+            return {"guardrail": value}
+        return value
+
+    @model_validator(mode="after")
+    def _check_stages(self) -> GuardrailCheckSpec:
+        """Reject an empty or duplicated stage list — a check that runs nowhere is a typo."""
+        if not self.stages:
+            raise SpecError(
+                f"guardrail {self.guardrail!r} declares no stages — name at least one "
+                f"of: input, output, tool_result"
+            )
+        if len(set(self.stages)) != len(self.stages):
+            raise SpecError(f"guardrail {self.guardrail!r} lists a stage twice: {self.stages}")
+        return self
+
+
+class GuardrailsSpec(BaseModel):
+    """The ``guardrails:`` block on an :class:`AgentSpec` (P07).
+
+    Declares the content checks that wrap the turn: what to look for (registered
+    guardrails), where (input/output seams), and what happens on a hit (block,
+    redact, or log). The checks themselves live behind the
+    :data:`~agentship.guardrails.GUARDRAILS` registry — vendor-free pattern detectors
+    ship with the core, and adapters (Presidio, NeMo, a model-based classifier) plug
+    in under the same name without a kernel edit.
+
+    Secrets and PII never enter this block: it is wiring, safe to commit, like the
+    ``observability:`` and ``voice:`` blocks beside it.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    #: The checks, in declaration order. Within a stage they run in this order; a
+    #: ``redact`` sees the text the previous check left behind.
+    checks: list[GuardrailCheckSpec] = Field(default_factory=list)
+    #: What happens when a guardrail's own ``check`` raises — a broken adapter, a
+    #: model that will not load. ``block`` fails the turn closed (the default, the
+    #: same rule the idempotency ledger applies to a missing table); ``allow`` logs
+    #: and lets the turn through, which is the honest choice only when the rail is
+    #: advisory. A deployment that cannot say which it wants has not decided.
+    on_check_error: Literal["block", "allow"] = "block"
+
+
 class AgentSpec(BaseModel):
     """The declarative definition of an agent (the authoring/control layer).
 
@@ -444,6 +531,9 @@ class AgentSpec(BaseModel):
     #: How to run this agent over live audio. Absent → the agent is text-only; see
     #: :class:`VoiceSpec`. Keys stay in the environment, so this block is safe to commit.
     voice: VoiceSpec | None = None
+    #: What content checks wrap this agent's turns, and what happens on a hit (P07).
+    #: Absent → no checks; see :class:`GuardrailsSpec`. Wiring only — safe to commit.
+    guardrails: GuardrailsSpec | None = None
     durability: Literal["none", "checkpoint", "workflow"] = "none"
     # NOTE: the *runtime checkpoint-flush mode* (LangGraph's ``ainvoke(durability=…)``:
     # sync/async/exit) is deliberately NOT a spec field. It is an engine implementation
@@ -451,11 +541,13 @@ class AgentSpec(BaseModel):
     # for a flush-timing knob — so the LangGraph engine picks the strongest flush mode
     # internally (``sync``) and never leaks the vendor's vocabulary into portable YAML.
 
-    # NOTE: ``memory`` / ``guardrails`` / ``auth`` blocks are deliberately absent
+    # NOTE: ``memory`` / ``auth`` blocks are deliberately absent
     # here. Per the grow-per-pillar rule they land with their own phases — memory
-    # (P08), guardrails (P07), auth (P04) — each carrying the validation and the
-    # engine wiring that makes the block real. Adding empty stubs now would be an
-    # over-claim the capability gate could not honour, so they are left out.
+    # (P08), auth (P04) — each carrying the validation and the engine wiring that
+    # makes the block real. Adding empty stubs now would be an over-claim the
+    # capability gate could not honour, so they are left out. (``guardrails`` is no
+    # longer in this class of stub: the P07 slice landed it — see
+    # :class:`GuardrailsSpec` and ADR 0012.)
 
     @model_validator(mode="after")
     def _check_coherence(self) -> AgentSpec:
