@@ -22,7 +22,7 @@ from __future__ import annotations
 import logging
 import os
 from collections.abc import AsyncIterator
-from typing import TYPE_CHECKING, Annotated, Any, ClassVar
+from typing import TYPE_CHECKING, Annotated, Any, ClassVar, TypedDict
 
 from agentship.engines.base import Engine, EngineCapabilities, Event, Result, ResumeToken
 from agentship.errors import CapabilityError, ResumeError
@@ -39,7 +39,6 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.graph.message import add_messages
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import Command
-from typing_extensions import TypedDict
 
 from . import models
 from .agent import LangGraphAgent
@@ -543,35 +542,19 @@ class LangGraphEngine(Engine):
 
     @staticmethod
     def _with_checkpointer(compiled: _CompiledAgent, saver: Any) -> Any:
-        """Return this agent's graph bound to ``saver``, without rebuilding it.
+        """Return a per-run copy of this agent's graph bound to ``saver``.
 
-        Recompiling ``builder`` looks equivalent and is not. A prebuilt graph — which is what
-        ``create_react_agent`` returns — carries configuration that only the prebuilt
-        constructor applies, and a graph rebuilt from its bare builder loses it: state stopped
-        accumulating across turns, so every turn began from nothing. The agent answered "what
-        is my name?" with "I don't have access to personal information" one message after being
-        told, which reads as a model limitation rather than as a lost conversation.
+        The saver belongs to one run: under Postgres it owns a connection that closes when the
+        run's context exits. Assigning it onto the agent's shared graph let concurrent turns
+        overwrite each other's saver, and whichever finished first closed the connection the
+        other was still writing through (``OperationalError: the connection is closed``).
 
-        Attaching the saver to the already-compiled graph keeps the graph the template built
-        and adds only the thing a run needs.
-
-        KNOWN HAZARD, not yet fixed: this mutates the agent's shared graph. The saver belongs
-        to one run — under Postgres it owns a connection pool closed when that run's context
-        exits — so two concurrent turns on one agent overwrite each other's, and whichever
-        finishes first closes a pool the other may still be writing through. Not reachable
-        today: the in-memory saver is a module-level singleton, so every run assigns the same
-        object, and only a Postgres deployment serving concurrent turns is exposed.
-
-        A per-run ``copy.copy`` of the graph was tried and reverted: it leaves LangGraph's
-        Pregel loop missing internals and breaks synchronous checkpoint flushing outright
-        (``AsyncPregelLoop`` has no ``_put_checkpoint_fut``). Trading working durability for a
-        race nobody has hit is a bad exchange, so the hazard is written down instead of
-        papered over. The real fix is a per-run compiled graph that keeps the prebuilt
-        configuration — which is the thing recompiling from ``builder`` loses.
+        ``Pregel.copy`` builds a new graph through its constructor from the same attributes, so
+        the prebuilt configuration ``create_react_agent`` applied is kept — recompiling from
+        ``builder`` loses it and every turn starts from nothing. (``copy.copy`` is not a
+        substitute: it skips the constructor and leaves the Pregel loop missing internals.)
         """
-        graph = compiled.graph
-        graph.checkpointer = saver
-        return graph
+        return compiled.graph.copy(update={"checkpointer": saver})
 
     @staticmethod
     def _thread_config(thread_id: str, mcp_servers: dict[str, str] | None = None) -> dict:

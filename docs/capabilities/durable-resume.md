@@ -118,7 +118,8 @@ retry is safe on their side too.
 - Crash mid-write is **at-most-once**, not exactly-once: the effect is not repeated, but whether
   it happened is reported as unknown unless the downstream API is idempotent too.
 - Ledger rows are never pruned; an operator can delete old `done` rows by `updated_at`.
-- Known hazard (unchanged): concurrent turns on one agent share its compiled graph's
-  checkpointer attribute under Postgres — see `_with_checkpointer` in the LangGraph engine.
+- Concurrent turns on one agent each run on their own copy of the compiled graph, bound to
+  their own checkpointer (`_with_checkpointer`), so one turn ending never closes another's
+  connection. `test_concurrent_turns.py` overlaps eight streamed turns against Postgres.
 
 Authoritative status: `.spec-dev/STATUS.md`.

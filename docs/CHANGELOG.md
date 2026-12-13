@@ -62,6 +62,12 @@ they were written before the project cut tagged releases.
   same Swagger and ReDoc assets, only the icon differs.
 
 ### Fixed
+- **Concurrent turns on one agent no longer kill each other under Postgres.** Each turn's
+  checkpointer was assigned onto the agent's shared compiled graph, so a turn that started
+  later replaced an earlier one's saver, and whichever finished first closed the connection the
+  other was still writing through: `OperationalError: the connection is closed`, often after the
+  reply and its tool writes had already happened. Each turn now runs on its own `Pregel.copy` of
+  the graph, which keeps the prebuilt configuration.
 - **A team answered every follow-up turn with its first answer.** The supervisor checkpoints its
   per-turn fields (`route`, `specialist_results`, `attempts`, `resolved`, `pending_write`,
   `approved`) with the thread, and nothing cleared them, so on turn two dispatch saw a result for

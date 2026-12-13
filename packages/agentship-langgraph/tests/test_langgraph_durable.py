@@ -102,23 +102,17 @@ async def test_engine_flushes_checkpoints_in_sync_mode(fake_model, monkeypatch):
     crash guarantee (``sync``: a completed node's state is durable before the next node runs).
     """
     monkeypatch.delenv("AGENT_SESSION_STORE_URI", raising=False)
-    from langgraph.graph.state import StateGraph
+    from langgraph.pregel import Pregel
 
     captured: dict = {}
-    real_compile = StateGraph.compile
+    real_ainvoke = Pregel.ainvoke
 
-    def spy_compile(self, **kw):
-        graph = real_compile(self, **kw)
-        real_ainvoke = graph.ainvoke
+    # Spied on the class: each run invokes its own copy of the graph (see _with_checkpointer).
+    async def recording_ainvoke(self, inp, **k):
+        captured["durability"] = k.get("durability")
+        return await real_ainvoke(self, inp, **k)
 
-        async def recording_ainvoke(inp, **k):
-            captured["durability"] = k.get("durability")
-            return await real_ainvoke(inp, **k)
-
-        graph.ainvoke = recording_ainvoke
-        return graph
-
-    monkeypatch.setattr(StateGraph, "compile", spy_compile)
+    monkeypatch.setattr(Pregel, "ainvoke", recording_ainvoke)
     engine = LangGraphEngine()
     compiled = engine.build(_durable_spec())
     await engine.run(compiled, "hi", _ctx(session_id="t-mode"))
