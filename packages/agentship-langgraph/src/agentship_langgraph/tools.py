@@ -16,6 +16,7 @@ from agentship.primitives.idempotency import call_once, idem_key
 from agentship.primitives.ledger import MEMORY_LEDGER
 from langchain_core.callbacks import AsyncCallbackHandler
 from langchain_core.tools import StructuredTool
+from pydantic_core import to_jsonable_python
 
 if TYPE_CHECKING:
     from agentship.tools import Tool
@@ -203,11 +204,15 @@ def to_langchain_tool(tool: Tool, *, confirm_writes: bool = False) -> Structured
         try:
             if not tool.side_effecting:
                 return await tool.run(**kwargs)
+            # LangChain validates the call against ``args_schema`` before it gets here, so a
+            # nested model field arrives as a pydantic instance, not the JSON the model sent. The
+            # ledger key and the HITL payload are both JSON, so they take the JSON form.
+            args = to_jsonable_python(kwargs)
             if confirm_writes:
                 from langgraph.types import interrupt
 
                 _tool_logger.info("HITL: pausing before write %r — awaiting approval", tool.name)
-                decision = interrupt({"action": "confirm_write", "tool": tool.name, "args": kwargs})
+                decision = interrupt({"action": "confirm_write", "tool": tool.name, "args": args})
                 if not (isinstance(decision, dict) and decision.get("approved")):
                     _tool_logger.warning("HITL: write %r rejected — not executed", tool.name)
                     return (
@@ -217,7 +222,7 @@ def to_langchain_tool(tool: Tool, *, confirm_writes: bool = False) -> Structured
             # conversation_key, not session_id: a session id is chosen by the client, so two
             # tenants that both say "chat-1" would share entries and one would be handed the
             # other's recorded result instead of running its own write.
-            key = idem_key(ctx.conversation_key, _call_site(), tool.name, kwargs)
+            key = idem_key(ctx.conversation_key, _call_site(), tool.name, args)
             ledger = ctx.idempotency if ctx.idempotency is not None else MEMORY_LEDGER
             _tool_logger.debug("running %r with idempotency guard (key=%s)", tool.name, key)
             return await call_once(

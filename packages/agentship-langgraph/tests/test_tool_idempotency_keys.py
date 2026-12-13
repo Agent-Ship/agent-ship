@@ -173,3 +173,59 @@ async def test_a_turn_writes_to_postgres_when_the_checkpoints_are_there(
         rows = await cur.fetchall()
     assert rows == [("done", f"refund #1 for {order}")]
     assert MEMORY_LEDGER._entries == before, "the entry went to process memory, not Postgres"
+
+
+class _Slot(BaseModel):
+    minutes: int
+
+
+class _ScheduleArgs(BaseModel):
+    name: str
+    slots: list[_Slot]
+
+
+SCHEDULED: list[dict] = []
+
+
+def _schedule(name: str, slots: list[dict]) -> str:
+    SCHEDULED.append({"name": name, "slots": slots})
+    return f"scheduled {name} at {[s['minutes'] for s in slots]}"
+
+
+#: Referenced from specs as ``test_tool_idempotency_keys:schedule``.
+schedule = Tool(
+    "schedule", "schedules a dose", _schedule, args_schema=_ScheduleArgs, side_effecting=True
+)
+
+
+class _ScheduleModel(_RefundModel):
+    def _generate(self, messages, stop=None, run_manager=None, **kwargs) -> ChatResult:
+        if isinstance(messages[-1], ToolMessage):
+            reply = AIMessage(content=f"done: {messages[-1].content}")
+        else:
+            args = {"name": "vitamin d", "slots": [{"minutes": 480}, {"minutes": 1200}]}
+            reply = AIMessage(
+                content="", tool_calls=[{"name": "schedule", "args": args, "id": "call_1"}]
+            )
+        return ChatResult(generations=[ChatGeneration(message=reply)])
+
+
+async def test_a_write_with_nested_model_arguments_runs_once(monkeypatch):
+    """LangChain hands nested fields over as model instances; the key must still be computable."""
+    SCHEDULED.clear()
+    monkeypatch.setattr(models_module, "resolve_model", lambda *a, **k: _ScheduleModel())
+    monkeypatch.delenv("AGENT_SESSION_STORE_URI", raising=False)
+    spec = AgentSpec(
+        name="meds",
+        engine="langgraph",
+        template="single",
+        model="x",
+        prompt="Schedule what is asked.",
+        tools=["test_tool_idempotency_keys:schedule"],
+        durability="checkpoint",
+    )
+    agent = build_agent(spec)
+    result = await agent.run("add vitamin d", caller=Caller(user_id="u"), session_id="chat-1")
+
+    assert SCHEDULED == [{"name": "vitamin d", "slots": [{"minutes": 480}, {"minutes": 1200}]}]
+    assert "scheduled vitamin d at [480, 1200]" in result.output

@@ -62,6 +62,12 @@ they were written before the project cut tagged releases.
   same Swagger and ReDoc assets, only the icon differs.
 
 ### Fixed
+- **Writes with nested-model arguments run.** LangChain validates a tool call before the
+  wrapper sees it, so a nested field (`slots: list[Slot]`) arrived as pydantic instances and
+  the exactly-once key's `canonical_json` raised `TypeError: Object of type Slot is not JSON
+  serializable`: every such side-effecting call failed before running. The key and the HITL
+  `confirm_write` payload now use the JSON form of the arguments; the tool still gets the
+  validated ones.
 - **A team answered every follow-up turn with its first answer.** The supervisor checkpoints its
   per-turn fields (`route`, `specialist_results`, `attempts`, `resolved`, `pending_write`,
   `approved`) with the thread, and nothing cleared them, so on turn two dispatch saw a result for
