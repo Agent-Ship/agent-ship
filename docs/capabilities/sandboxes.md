@@ -66,6 +66,7 @@ members:
 | `docker` + `runtime: kata-*` | `microvm` | hosts with Kata Containers |
 | `docker` + `isolation: container` | `container` | hosts without gVisor (shares the host kernel) |
 | `subprocess` | `process` | offline tests only; needs `network: bridge` |
+| `modal` (`agentship-sandbox-modal`) | `gvisor` | dev, evals and GPU jobs on Modal credits; needs `MODAL_TOKEN_ID`/`MODAL_TOKEN_SECRET` |
 
 The `docker` runner runs `docker run --rm` with a read-only root (only a `/tmp` tmpfs is
 writable), all capabilities dropped, `no-new-privileges`, the `nobody` user and pids/memory/CPU
