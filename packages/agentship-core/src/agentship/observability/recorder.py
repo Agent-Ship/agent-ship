@@ -84,7 +84,20 @@ class _RecordingSpan:
             self.record_exception(exc)
 
     def end(self) -> None:
-        """No-op — a recording is finalized when the tree is frozen for reading, not on end."""
+        """Pop this span's activation if one was pushed (the ``start_span`` path).
+
+        A recording is finalized when the tree is frozen for reading, but the activation is live
+        state: it is what makes work happening while this span is open nest under it, and it must
+        be undone at end or everything after keeps nesting under a finished span. Out-of-order
+        resets (a parent ended before its child) are tolerated — ordering is the stream's.
+        """
+        token = getattr(self, "_activation", None)
+        if token is not None:
+            try:
+                self._current_var.reset(token)
+            except Exception:  # noqa: BLE001
+                pass
+            self._activation = None
 
 
 class RecordingObserver(Observer):
@@ -162,7 +175,13 @@ class RecordingObserver(Observer):
                 self._trace_id = uuid.uuid4().hex
         else:
             parent_record.children.append(record)
-        return _RecordingSpan(record)
+        span = _RecordingSpan(record)
+        # Activate, mirroring the OTel observer: spans opened manually still parent the work
+        # that happens while they are open (a tool invoking a sub-agent, a voice turn wrapping
+        # its agent run). ``end`` pops what this pushes — the pair the port contract implies.
+        span._activation = self._current.set(record)
+        span._current_var = self._current
+        return span
 
     def on_model(self, usage: Usage) -> None:
         """Stamp usage onto the current span if it is a model span; warn and no-op otherwise."""

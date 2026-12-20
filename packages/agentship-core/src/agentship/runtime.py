@@ -10,6 +10,7 @@ re-raised, never hidden. The contextvar is always put back when the turn ends.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import uuid
 from collections.abc import AsyncIterator, Sequence
@@ -23,6 +24,7 @@ from .observability import (
     Observer,
     SpanKind,
     current_observer,
+    redact_pii,
     resolve_observer,
     semconv,
     tracing_callback_installed,
@@ -220,15 +222,22 @@ class RunnableAgent:
             ) as root:
                 ctx.trace_id = observer.current_trace_id()
                 # What the user asked, on the trace's top row. Without it the first thing a
-                # reader looks for — the question — is absent from the root span.
-                if getattr(observer, "capture_content", False):
-                    root.set_attribute(semconv.OI_INPUT_VALUE, ctx.input_text)
+                # reader looks for — the question — is absent from the root span. Redacted like
+                # every other captured payload: the PHI gate is meaningless if the root span
+                # bypasses it while the model spans honour it.
+                capture = getattr(observer, "capture_content", False)
+                if capture:
+                    root.set_attribute(semconv.OI_INPUT_VALUE, redact_pii(ctx.input_text))
                 try:
                     for mw in pipeline:
                         await mw.on_request(ctx)
                     result = await self.engine.run(self.compiled, ctx.input_text, ctx)
                     for mw in reversed(pipeline):
                         result = await mw.on_response(ctx, result)
+                except (asyncio.CancelledError, GeneratorExit):
+                    # Abandoned, not failed: a barge-in or disconnect is the system working.
+                    root.set_attribute(semconv.AS_STATUS, "cancelled")
+                    raise
                 except BaseException as exc:
                     # Catch BaseException (not just Exception) so cancellation/timeout is
                     # observable by on_error; it is re-raised (through the span, which marks
@@ -238,8 +247,8 @@ class RunnableAgent:
                     raise
                 root.set_attribute(semconv.AS_STATUS, "ok")
                 # And what it finally answered, so the top row shows the whole turn.
-                if getattr(observer, "capture_content", False) and result.output is not None:
-                    root.set_attribute(semconv.OI_OUTPUT_VALUE, str(result.output))
+                if capture and result.output is not None:
+                    root.set_attribute(semconv.OI_OUTPUT_VALUE, redact_pii(str(result.output)))
                 return result
         finally:
             # ``run``'s set/reset share a frame, so reset is valid here; guard it
@@ -365,20 +374,35 @@ class RunnableAgent:
                 semconv.agent_span(ctx.agent_name), SpanKind.AGENT, self._root_attrs(ctx)
             ) as root:
                 ctx.trace_id = self.observer.current_trace_id()
+                capture = getattr(self.observer, "capture_content", False)
+                if capture:
+                    root.set_attribute(semconv.OI_INPUT_VALUE, redact_pii(ctx.input_text))
+                output_parts: list[str] = []
                 try:
                     for mw in self.middlewares:
                         await mw.on_request(ctx)
                     async for event in self.engine.stream(self.compiled, ctx.input_text, ctx):
+                        if (
+                            capture
+                            and event.type in ("content", "token")
+                            and isinstance(event.data, str)
+                        ):
+                            output_parts.append(event.data)
                         yield event
-                except GeneratorExit:
-                    # The caller stopped early (disconnect / break / GC). Not a failure, so
-                    # on_error is not fired and the span stays "ok"; context is still restored.
+                except (GeneratorExit, asyncio.CancelledError):
+                    # The caller stopped early (disconnect / break / GC / barge-in). Not a
+                    # failure, so on_error is not fired; the span is marked cancelled so an
+                    # interrupted turn never reads as a crash — but it IS marked, because a
+                    # trace reader should be able to tell a finished answer from a cut-off one.
+                    root.set_attribute(semconv.AS_STATUS, "cancelled")
                     raise
                 except BaseException as exc:
                     root.set_attribute(semconv.AS_STATUS, "error")
                     await _run_error_hooks(self.middlewares, ctx, exc)
                     raise
                 root.set_attribute(semconv.AS_STATUS, "ok")
+                if capture and output_parts:
+                    root.set_attribute(semconv.OI_OUTPUT_VALUE, redact_pii("".join(output_parts)))
         finally:
             current_run.set(previous)  # put the caller's previous run back; never raises
             current_observer.set(previous_observer)

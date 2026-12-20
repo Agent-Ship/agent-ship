@@ -23,6 +23,7 @@ tracing fault logs and is swallowed so a run never breaks because of observabili
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import time
@@ -73,6 +74,51 @@ def _flatten_messages(messages: list[list[BaseMessage]]) -> list[dict[str, str]]
 def _json(value: Any) -> str:
     """Stable, compact JSON for a captured payload (non-JSON values coerced to ``str``)."""
     return json.dumps(value, sort_keys=True, separators=(",", ":"), default=str, ensure_ascii=False)
+
+
+#: Per-message content cap for captured prompts. Applied BEFORE assembly so truncation never
+#: slices the JSON itself — the payload stays parseable — and the user/recent turns survive:
+#: what gets shortened is each message's body (system prompts first), never the message list.
+_PER_MESSAGE_CAP = 1500
+#: Total budget for a captured message array, below redaction's hard cap.
+_MESSAGES_BUDGET = 3800
+
+
+def _head_tail(text: str, cap: int) -> str:
+    """Truncate ``text`` to ``cap`` chars keeping head and tail, marking the elision."""
+    if len(text) <= cap:
+        return text
+    half = (cap - 20) // 2
+    return text[:half] + "\n…[truncated]…\n" + text[-half:]
+
+
+def capture_messages(flat: list[dict[str, str]]) -> str:
+    """Serialize chat messages for capture: valid JSON, redacted, system prompts truncated first.
+
+    The old approach redacted the serialized array and hard-cut it at 4,000 chars — which
+    sliced mid-system-prompt on any real prompt, broke the JSON, and dropped the user turn
+    entirely (it sits at the END of the array). This keeps every message present: each body
+    is redacted then head/tail-truncated, longest system messages first, until the array fits.
+    """
+    messages = [{"role": m.get("role", ""), "content": str(m.get("content", ""))} for m in flat]
+    serialized = _json(messages)
+    # Order of sacrifice: system bodies first (they are the bulk and the least turn-specific),
+    # then the oldest non-system bodies. Never drop a message outright.
+    while len(serialized) > _MESSAGES_BUDGET:
+        systems = [i for i in range(len(messages)) if messages[i]["role"] == "system"]
+        target = (
+            max(systems, key=lambda i: len(messages[i]["content"]))
+            if systems
+            else max(range(len(messages)), key=lambda i: len(messages[i]["content"]))
+        )
+        content = messages[target]["content"]
+        if len(content) <= 200:
+            break  # nothing left to shrink without losing information entirely
+        messages[target]["content"] = _head_tail(content, max(len(content) // 2, 200))
+        serialized = _json(messages)
+    for message in messages:
+        message["content"] = redact_pii(_head_tail(message["content"], _PER_MESSAGE_CAP))
+    return _json(messages)
 
 
 def reasoning_tokens_of(message: Any) -> int:
@@ -142,13 +188,33 @@ def _usage_from_result(response: LLMResult, model_id: str, latency_ms: float) ->
 
 
 def _output_text(response: LLMResult) -> str:
-    """Concatenate the assistant text from an ``LLMResult`` for content capture."""
+    """Concatenate the assistant text from an ``LLMResult`` for content capture.
+
+    When the model answered with tool calls instead of text — which in a tool-using graph is
+    MOST of its turns — the text is empty and the span would capture ``null``: the one fact
+    an eval most needs (which tool the model chose, with what args) invisible. Tool calls are
+    serialized as JSON then, so a turn that picked a tool reads as ``{"tool_calls": [...]}``
+    in place of the prose a turn that answered directly carries.
+    """
     parts: list[str] = []
+    tool_calls: list[dict[str, Any]] = []
     for generation in response.generations or []:
         for item in generation:
             text = getattr(item, "text", None)
             if text:
                 parts.append(str(text))
+            message = getattr(item, "message", None)
+            for call in getattr(message, "tool_calls", None) or []:
+                tool_calls.append(
+                    {
+                        "name": call.get("name", ""),
+                        "args": call.get("args", {}),
+                        "id": call.get("id"),
+                    }
+                )
+    if tool_calls:
+        suffix = _json({"tool_calls": tool_calls})
+        return ("".join(parts) + "\n" + suffix).strip()
     return "".join(parts)
 
 
@@ -213,9 +279,15 @@ class ObservabilityCallback(AsyncCallbackHandler):
             span.end()
 
     def _error_close(self, run_id: UUID, error: BaseException | Any) -> None:
-        """Mark the ``run_id`` span errored (recording ``error`` if an exception) and close it."""
+        """Mark the ``run_id`` span errored (recording ``error`` if an exception) and close it.
+
+        A cancellation is not an error: LangChain surfaces a barge-in/disconnect as
+        ``CancelledError`` on whichever callback was in flight, and erroring the span would
+        make every interrupted turn indistinguishable from a real fault. The span closes clean;
+        the root span carries the ``cancelled`` status that tells the turn's story.
+        """
         span = self._spans.get(run_id)
-        if span is not None:
+        if span is not None and not isinstance(error, asyncio.CancelledError | GeneratorExit):
             span.set_error(error if isinstance(error, BaseException) else None)
         self._close(run_id)
 
@@ -247,7 +319,7 @@ class ObservabilityCallback(AsyncCallbackHandler):
         if (max_tokens := params.get("max_tokens")) is not None:
             attrs[semconv.GEN_AI_REQUEST_MAX_TOKENS] = max_tokens
         if self._capture_content:
-            captured = redact_pii(_json(flat))
+            captured = capture_messages(flat)
             attrs[semconv.GEN_AI_INPUT_MESSAGES] = captured
             # Same content under the key Opik/Phoenix actually render, as with token counts.
             attrs[semconv.OI_INPUT_VALUE] = captured
@@ -360,11 +432,25 @@ class ObservabilityCallback(AsyncCallbackHandler):
     async def on_tool_end(self, output: Any, *, run_id: UUID, **kwargs: Any) -> None:
         """Capture the (redacted) tool result when content capture is on, then close the span."""
         span = self._spans.get(run_id)
-        if span is not None and self._capture_content:
-            captured = redact_pii(str(output))
-            span.set_attributes(
-                {semconv.GEN_AI_OUTPUT_MESSAGES: captured, semconv.OI_OUTPUT_VALUE: captured}
-            )
+        if span is not None:
+            # A tool that returns ``{"error": ...}`` succeeded as a call but failed as work —
+            # an eval scoring tool reliability must be able to tell that apart from a true
+            # success, so the span carries a soft-error marker without being marked errored.
+            # LangChain hands back a ToolMessage whose ``content`` is the tool's own return.
+            payload = getattr(output, "content", output)
+            parsed = payload if isinstance(payload, dict) else None
+            if parsed is None and isinstance(payload, str):
+                try:
+                    parsed = json.loads(payload)
+                except (ValueError, TypeError):
+                    parsed = None
+            if isinstance(parsed, dict) and parsed.get("error"):
+                span.set_attributes({semconv.AS_TOOL_SOFT_ERROR: str(parsed.get("error"))[:400]})
+            if self._capture_content:
+                captured = redact_pii(str(output))
+                span.set_attributes(
+                    {semconv.GEN_AI_OUTPUT_MESSAGES: captured, semconv.OI_OUTPUT_VALUE: captured}
+                )
         self._close(run_id)
 
     async def on_tool_error(self, error: BaseException, *, run_id: UUID, **kwargs: Any) -> None:

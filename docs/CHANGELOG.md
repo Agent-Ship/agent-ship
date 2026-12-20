@@ -24,6 +24,23 @@ they were written before the project cut tagged releases.
 ## [Unreleased]
 
 ### Added
+- **End-to-end Opik tracing for text and voice, with media.** A chat request now traces from
+  `http.request` down through agent, node, model and tool spans with sub-agents nested under the
+  tool that dispatched them, and a voice call from `ws.session` through `voice.session`,
+  `voice.greeting` / `voice.vad` / `voice.asr` / `voice.turn` / `voice.tts` — one call, one trace,
+  grouped under a named Opik Thread. `x-trace-id` and `InvokeResponse.trace_id` are now the OTel
+  trace id Opik stores, so a response header joins straight to the trace. STT/TTS carry cost
+  estimates; barge-in marks spans `cancelled` instead of erroring them. Media (audio in/out and
+  other blobs) reaches the trace as a reference — URI, MIME type, bytes, duration, sha256 — at
+  `capture_media: reference`, or additionally as a playable Opik attachment at
+  `capture_media: attachment` via the post-hoc linker
+  `agentship_observability.opik_link_attachments.link_attachments` (Opik's OTLP ingest mints
+  server-side span ids, so attachments can only target spans after they land). Hosted Opik as an
+  exporter now requires the explicit `AGENTSHIP_OTEL_ALLOW_SAAS` opt-in, since content capture is
+  a PHI decision. Content capture redacts PHI on root spans, serializes `tool_calls` into model
+  outputs, and truncates per message so captured JSON stays valid.
+
+### Added
 - **Image models have a vendor-free port.** `agentship.media.ImageModel` turns a prompt into
   `GeneratedImage` values (bytes, MIME type, size, model, revised prompt, cost), picked by a
   `provider/model` string through the `IMAGE_MODELS` registry. `fake/<anything>` draws

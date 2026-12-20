@@ -18,11 +18,20 @@ from contextvars import ContextVar as _ContextVar
 
 from .attributes import usage_attributes
 from .capture import replay_attributes, request_hash
+from .media import (
+    CAPTURE_MEDIA_MODES,
+    MediaRef,
+    MediaSink,
+    media_sink,
+    set_media_sink,
+    store_media,
+)
 from .observer import NoOpObserver, Observer, Span, current_observer, get_observer
 from .phi import hashed_user_id
 from .recorder import RecordingObserver
 from .redaction import redact_pii
 from .registry import OBSERVERS, ObserverFactory, resolve_observer
+from .semconv import media_attributes
 from .trace_view import SpanNode, TraceView
 from .types import SpanKind, Usage
 
@@ -37,6 +46,9 @@ tracing_callback_installed: _ContextVar[bool] = _ContextVar(
 
 
 __all__ = [
+    "CAPTURE_MEDIA_MODES",
+    "MediaRef",
+    "MediaSink",
     "NoOpObserver",
     "OBSERVERS",
     "Observer",
@@ -51,8 +63,12 @@ __all__ = [
     "current_observer",
     "get_observer",
     "hashed_user_id",
+    "media_attributes",
+    "media_sink",
     "redact_pii",
     "replay_attributes",
+    "set_media_sink",
+    "store_media",
     "usage_attributes",
     "request_hash",
 ]

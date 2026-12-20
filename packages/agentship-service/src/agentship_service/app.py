@@ -28,6 +28,7 @@ from .middleware import (
     ProblemFallbackMiddleware,
     RateLimitMiddleware,
     SecurityHeadersMiddleware,
+    TracingMiddleware,
 )
 from .registry import AgentRegistry
 from .routers import (
@@ -51,6 +52,7 @@ def create_app(
     requests_per_second: float = 10.0,
     rate_limit_burst: int = 20,
     title: str = "AgentShip",
+    observer=None,
 ) -> FastAPI:
     """Build the runtime-service app authenticated by ``auth`` serving ``agents``.
 
@@ -123,6 +125,12 @@ def create_app(
     # ServerErrorMiddleware is outside everything the app mounts and cannot be.
     app.add_middleware(ProblemFallbackMiddleware)
     app.add_middleware(SecurityHeadersMiddleware, hsts=hsts)
+    # The boundary span wraps everything inside it — headers, fallback, auth — so the trace's
+    # first row is the request itself, and the x-trace-id it binds is the backend's own id.
+    # The observer is the catalog's own when not passed: one provider, one pipeline, no drift.
+    if observer is None:
+        observer = _catalog_observer(app.state.agents)
+    app.add_middleware(TracingMiddleware, observer=observer)
     if cors_origins:
         app.add_middleware(
             CORSMiddleware,
@@ -132,3 +140,19 @@ def create_app(
             allow_headers=["authorization", "content-type", "x-api-key"],
         )
     return app
+
+
+def _catalog_observer(agents) -> object | None:
+    """The observer of any agent in the catalog, or ``None`` when tracing is off everywhere.
+
+    Every agent built with the same observability config shares the provider behind its
+    observer, so any one of them is the right factory for boundary spans.
+    """
+    try:
+        for agent in agents:
+            observer = getattr(agent, "observer", None)
+            if observer is not None and type(observer).__name__ != "NoOpObserver":
+                return observer
+    except Exception:  # noqa: BLE001 - a catalog oddity must never cost the app its startup
+        return None
+    return None

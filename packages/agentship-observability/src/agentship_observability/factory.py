@@ -106,7 +106,11 @@ def build_otel_observer(
     """
     config = _as_config(config)
     provider = build_tracer_provider(config)
-    return OTelObserver(provider, capture_content=config.capture_content)
+    return OTelObserver(
+        provider,
+        capture_content=config.capture_content,
+        capture_media=config.capture_media,
+    )
 
 
 def build_observer(config: ObservabilityConfig | None = None) -> Observer:

@@ -12,7 +12,6 @@ count.
 from __future__ import annotations
 
 import agentship_langgraph.models as models_module
-import pytest
 from agentship.observability import SpanKind
 from agentship.observability.recorder import RecordingObserver
 from agentship.runtime import RunnableAgent, build_agent
@@ -82,27 +81,14 @@ def _find(node, name: str):
     return None
 
 
-@pytest.mark.xfail(
-    reason=(
-        "KNOWN LIMITATION, not a bug to paper over. Node spans come from the LangChain "
-        "callback, which parents explicitly by parent_run_id and deliberately does NOT touch "
-        "the ambient current-span. Making it do so was tried and reverted: on_chain_start and "
-        "on_chain_end run in different async contexts, so the push takes effect and the pop "
-        "does not, and every node ended up nested inside the previous one instead of being its "
-        "sibling — a worse tree than the one this test wants to fix. Getting the member under "
-        "the dispatch node needs explicit parenting from the dispatch site, not a contextvar."
-    ),
-    strict=True,
-)
 async def test_the_member_hangs_under_the_node_that_dispatched_it(monkeypatch):
     """A specialist's span is a CHILD of ``node.dispatch``, not a sibling of it.
 
-    The member runs inside the dispatch node, so that is where a reader looks for it. Node
-    spans come from the LangChain callback, which parents explicitly by ``parent_run_id`` and
-    deliberately does not touch the ambient current-span. Anything opened OUTSIDE the callback
-    — a nested agent run — therefore parented to the root instead, leaving the member one
-    level too high: the totals were right but the shape said the supervisor called the model
-    directly.
+    The member runs inside the dispatch node, so that is where a reader looks for it. This
+    was a known limitation until ``start_span`` began activating its span in the ambient
+    context: the dispatch node's span is current while the member runs, so the member's root
+    nests under it — the contextvar mechanism the xfail-era comment said could not work, made
+    correct by pairing every activation with its detach at span end.
     """
     monkeypatch.setattr(
         models_module, "resolve_model", lambda *a, **k: FakeListChatModel(responses=["billing"])

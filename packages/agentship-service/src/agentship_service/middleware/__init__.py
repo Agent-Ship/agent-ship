@@ -9,12 +9,14 @@ from .auth import AuthMiddleware, get_caller, require_scope
 from .fallback import ProblemFallbackMiddleware
 from .headers import SecurityHeadersMiddleware
 from .ratelimit import RateLimitMiddleware
+from .tracing import TracingMiddleware
 
 __all__ = [
     "AuthMiddleware",
     "ProblemFallbackMiddleware",
     "RateLimitMiddleware",
     "SecurityHeadersMiddleware",
+    "TracingMiddleware",
     "get_caller",
     "require_scope",
 ]
