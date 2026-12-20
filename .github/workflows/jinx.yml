@@ -1,0 +1,22 @@
+name: jinx
+
+# Comments once on a new PR that likely repeats an open one, naming the match and why.
+# Read-only: it never closes, blocks or labels anything, and never runs the PR's code.
+on:
+  pull_request:
+    types: [opened, reopened, synchronize]
+
+permissions:
+  contents: read
+  pull-requests: write
+  issues: write
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: ReviewDebtZero/rd0-jinx@b85ed505257c93a1a3354aad83f2cb0448825eb2 # v0.1.4
+        with:
+          # Agent sessions open their PRs under one account, so a duplicate from a parallel
+          # session is a same-author duplicate. Keep those in the comparison.
+          skip-same-author: "false"
