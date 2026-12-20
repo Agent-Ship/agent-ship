@@ -126,6 +126,9 @@ class RunnableAgent:
         user id is stamped only as a salted hash (PHI gate, §4.6) — the raw id never reaches a span.
         """
         return {
+            semconv.GEN_AI_OPERATION_NAME: semconv.GEN_AI_OPERATION_INVOKE_AGENT,
+            semconv.GEN_AI_AGENT_NAME: ctx.agent_name,
+            semconv.GEN_AI_CONVERSATION_ID: ctx.session_id,
             semconv.AS_AGENT_NAME: ctx.agent_name,
             semconv.AS_SESSION_ID: ctx.session_id,
             # The same value under the key trace backends group threads by.

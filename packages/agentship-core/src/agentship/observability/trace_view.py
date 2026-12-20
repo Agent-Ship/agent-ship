@@ -15,7 +15,7 @@ from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from .semconv import TOOL_PREFIX, is_model_span
+from .semconv import is_model_span, is_tool_span
 from .types import SpanKind
 
 
@@ -72,7 +72,7 @@ class TraceView:
                 yield node
 
     def tool_calls(self) -> Iterable[SpanNode]:
-        """Yield every ``tool.<name>`` span — one per tool invocation, in execution order."""
+        """Yield every tool span (``execute_tool <name>`` or legacy ``tool.<name>``) in order."""
         for node in self._walk(self.root):
-            if node.name.startswith(TOOL_PREFIX):
+            if is_tool_span(node.name):
                 yield node

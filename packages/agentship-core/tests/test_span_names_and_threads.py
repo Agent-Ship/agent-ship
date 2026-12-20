@@ -84,3 +84,49 @@ def test_bookkeeping_nodes_are_named_as_untraced():
     assert {"lookup_route", "resolve", "safety_gate"} <= UNTRACED_NODES
     assert "classify" not in UNTRACED_NODES, "classify holds the routing model call"
     assert "dispatch" not in UNTRACED_NODES, "dispatch holds the sub-agent"
+
+
+async def test_root_span_emits_otel_genai_conventions_with_legacy_mirrors():
+    """Root span uses ``invoke_agent <name>`` and carries OTel GenAI + legacy keys."""
+    root = await _root("research-team")
+    assert root.name == "invoke_agent research-team"
+    assert root.attrs[semconv.GEN_AI_OPERATION_NAME] == semconv.GEN_AI_OPERATION_INVOKE_AGENT
+    assert root.attrs[semconv.GEN_AI_AGENT_NAME] == "research-team"
+    assert root.attrs[semconv.GEN_AI_CONVERSATION_ID] == "s-thread-1"
+    # Legacy mirrors stay present during transition.
+    assert root.attrs[semconv.AS_AGENT_NAME] == "research-team"
+    assert root.attrs[semconv.AS_SESSION_ID] == "s-thread-1"
+    assert root.attrs[semconv.THREAD_ID] == "s-thread-1"
+
+
+def test_tool_and_agent_predicates_accept_genai_and_legacy_names():
+    """Transition predicates match both OTel GenAI names and legacy pre-0.3.0 names."""
+    assert semconv.agent_span("planner") == "invoke_agent planner"
+    assert semconv.agent_span("") == "invoke_agent"
+    assert semconv.tool_span("search") == "execute_tool search"
+
+    for name in ("invoke_agent planner", "invoke_agent", "agent planner", "agent"):
+        assert semconv.is_agent_span(name)
+    assert not semconv.is_agent_span("chat gpt-4o")
+
+    for name in ("execute_tool search", "tool.search"):
+        assert semconv.is_tool_span(name)
+    assert not semconv.is_tool_span("node.search")
+
+
+def test_usage_attributes_emit_provider_name_and_legacy_system():
+    """Model usage emits ``gen_ai.provider.name`` alongside legacy ``gen_ai.system``."""
+    from agentship.observability import Usage, usage_attributes
+
+    attrs = usage_attributes(
+        Usage(
+            model="openai/gpt-4o-mini",
+            provider="openai",
+            input_tokens=3,
+            output_tokens=2,
+            cost_usd=0.0001,
+            latency_ms=12.0,
+        )
+    )
+    assert attrs[semconv.GEN_AI_PROVIDER_NAME] == "openai"
+    assert attrs[semconv.GEN_AI_SYSTEM] == "openai"

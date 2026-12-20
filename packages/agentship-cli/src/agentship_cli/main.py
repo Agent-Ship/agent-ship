@@ -35,6 +35,7 @@ from agentship.runtime import build_agent
 from agentship.spec import load_spec
 
 from . import scaffold
+from .eval_cmd import eval_cmd
 from .migrations import REGISTERED_MIGRATIONS, Migration
 
 #: Environment variables consulted (in order) for the database DSN when
@@ -99,6 +100,9 @@ def load_env_for_run(env_file: str | None) -> None:
 @click.group()
 def main() -> None:
     """AgentShip — run agents authored in YAML or Python."""
+
+
+main.add_command(eval_cmd)
 
 
 @main.command()

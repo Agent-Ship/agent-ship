@@ -21,7 +21,13 @@ def test_gen_ai_keys_match_opentelemetry() -> None:
     from opentelemetry.semconv._incubating.attributes import gen_ai_attributes as g
 
     assert semconv.GEN_AI_OPERATION_NAME == g.GEN_AI_OPERATION_NAME
+    assert semconv.GEN_AI_OPERATION_INVOKE_AGENT == g.GenAiOperationNameValues.INVOKE_AGENT.value
+    assert semconv.GEN_AI_OPERATION_CHAT == g.GenAiOperationNameValues.CHAT.value
+    assert semconv.GEN_AI_OPERATION_EXECUTE_TOOL == g.GenAiOperationNameValues.EXECUTE_TOOL.value
+    assert semconv.GEN_AI_PROVIDER_NAME == g.GEN_AI_PROVIDER_NAME
     assert semconv.GEN_AI_SYSTEM == g.GEN_AI_SYSTEM
+    assert semconv.GEN_AI_AGENT_NAME == g.GEN_AI_AGENT_NAME
+    assert semconv.GEN_AI_CONVERSATION_ID == g.GEN_AI_CONVERSATION_ID
     assert semconv.GEN_AI_REQUEST_MODEL == g.GEN_AI_REQUEST_MODEL
     assert semconv.GEN_AI_RESPONSE_MODEL == g.GEN_AI_RESPONSE_MODEL
     assert semconv.GEN_AI_REQUEST_TEMPERATURE == g.GEN_AI_REQUEST_TEMPERATURE
@@ -31,6 +37,8 @@ def test_gen_ai_keys_match_opentelemetry() -> None:
     assert semconv.GEN_AI_RESPONSE_FINISH_REASONS == g.GEN_AI_RESPONSE_FINISH_REASONS
     assert semconv.GEN_AI_TOOL_NAME == g.GEN_AI_TOOL_NAME
     assert semconv.GEN_AI_TOOL_CALL_ID == g.GEN_AI_TOOL_CALL_ID
+    assert semconv.GEN_AI_TOOL_CALL_ARGUMENTS == g.GEN_AI_TOOL_CALL_ARGUMENTS
+    assert semconv.GEN_AI_TOOL_CALL_RESULT == g.GEN_AI_TOOL_CALL_RESULT
     assert semconv.GEN_AI_INPUT_MESSAGES == g.GEN_AI_INPUT_MESSAGES
     assert semconv.GEN_AI_OUTPUT_MESSAGES == g.GEN_AI_OUTPUT_MESSAGES
 

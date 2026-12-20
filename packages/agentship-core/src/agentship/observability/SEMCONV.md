@@ -27,12 +27,12 @@ kind; the OTel kind is a coarse client/internal hint (`LLM → CLIENT`, everythi
 the semantic role travels on `gen_ai.operation.name`, not the OTel kind.
 
 ```
-agent                     (AGENT)     — root, one per run
+invoke_agent <name>       (AGENT)     — root, one per run
 ├── guardrail.input       (INTERNAL)
 ├── memory.recall         (INTERNAL)
 ├── node.<name>           (INTERNAL)  — repeats per graph node / step
-│   ├── model             (LLM)       — one per model call; usage stamped here
-│   └── tool.<name>       (TOOL)      — one per tool invocation
+│   ├── chat <model>      (LLM)       — one per model call; usage stamped here
+│   └── execute_tool <n>  (TOOL)      — one per tool invocation
 ├── output.validate       (INTERNAL)
 ├── guardrail.output      (INTERNAL)
 └── memory.write          (INTERNAL)
@@ -54,16 +54,16 @@ stage, measured at the frame boundaries we genuinely observe.
 
 | Span name | Constant | Kind |
 |---|---|---|
-| `agent` | `SPAN_AGENT` | AGENT |
+| `invoke_agent <name>` | `agent_span(name)` (`SPAN_AGENT`) | AGENT |
 | `voice.turn` | `SPAN_VOICE_TURN` | INTERNAL |
-| `model` | `SPAN_MODEL` | LLM |
+| `chat <model>` (fallback `model`) | `model_span(model)` (`SPAN_MODEL`) | LLM |
 | `guardrail.input` | `SPAN_GUARDRAIL_INPUT` | INTERNAL |
 | `guardrail.output` | `SPAN_GUARDRAIL_OUTPUT` | INTERNAL |
 | `memory.recall` | `SPAN_MEMORY_RECALL` | INTERNAL |
 | `memory.write` | `SPAN_MEMORY_WRITE` | INTERNAL |
 | `output.validate` | `SPAN_OUTPUT_VALIDATE` | INTERNAL |
 | `node.<name>` | `node_span(name)` (`NODE_PREFIX`) | INTERNAL |
-| `tool.<name>` | `tool_span(name)` (`TOOL_PREFIX`) | TOOL |
+| `execute_tool <name>` | `tool_span(name)` (`TOOL_PREFIX`) | TOOL |
 
 ## 2. Attribute keys (§4.2)
 
@@ -71,8 +71,11 @@ stage, measured at the frame boundaries we genuinely observe.
 
 | Key | Constant | Where |
 |---|---|---|
-| `gen_ai.operation.name` | `GEN_AI_OPERATION_NAME` | model / tool |
-| `gen_ai.system` | `GEN_AI_SYSTEM` | model |
+| `gen_ai.operation.name` | `GEN_AI_OPERATION_NAME` | agent (`invoke_agent`) / model (`chat`) / tool (`execute_tool`) |
+| `gen_ai.provider.name` | `GEN_AI_PROVIDER_NAME` | model |
+| `gen_ai.system` | `GEN_AI_SYSTEM` | model (legacy mirror during transition) |
+| `gen_ai.agent.name` | `GEN_AI_AGENT_NAME` | root agent |
+| `gen_ai.conversation.id` | `GEN_AI_CONVERSATION_ID` | root agent |
 | `gen_ai.request.model` | `GEN_AI_REQUEST_MODEL` | model |
 | `gen_ai.response.model` | `GEN_AI_RESPONSE_MODEL` | model |
 | `gen_ai.request.temperature` | `GEN_AI_REQUEST_TEMPERATURE` | model |
@@ -82,8 +85,10 @@ stage, measured at the frame boundaries we genuinely observe.
 | `gen_ai.response.finish_reasons` | `GEN_AI_RESPONSE_FINISH_REASONS` | model |
 | `gen_ai.tool.name` | `GEN_AI_TOOL_NAME` | tool |
 | `gen_ai.tool.call.id` | `GEN_AI_TOOL_CALL_ID` | tool |
-| `gen_ai.input.messages` | `GEN_AI_INPUT_MESSAGES` | model — **gated** (§4) |
-| `gen_ai.output.messages` | `GEN_AI_OUTPUT_MESSAGES` | model — **gated** (§4) |
+| `gen_ai.tool.call.arguments` | `GEN_AI_TOOL_CALL_ARGUMENTS` | tool — **gated** (§4) |
+| `gen_ai.tool.call.result` | `GEN_AI_TOOL_CALL_RESULT` | tool — **gated** (§4) |
+| `gen_ai.input.messages` | `GEN_AI_INPUT_MESSAGES` | model / tool — **gated** (§4) |
+| `gen_ai.output.messages` | `GEN_AI_OUTPUT_MESSAGES` | model / tool — **gated** (§4) |
 
 ### OpenInference mirror (Phoenix cost panel)
 

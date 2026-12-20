@@ -39,6 +39,7 @@ SIBLINGS = (
     "agentship-langgraph",
     "agentship-service",
     "agentship-observability",
+    "agentship-eval",
     "agentship-cli",
     # Joined at 0.0.3. It was held back while the voice phase moved, on the reasoning that an
     # unreleased package cannot break anyone — true, and it also meant the demo could not

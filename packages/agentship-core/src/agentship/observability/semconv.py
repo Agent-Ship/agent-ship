@@ -32,19 +32,25 @@ from __future__ import annotations
 SEMCONV_VERSION = "0.2.0"
 
 # --- Span names (§4.1) -------------------------------------------------------------------------
-SPAN_AGENT = "agent"  # the root span's PREFIX; see agent_span() for the name actually emitted
+#: OTel GenAI agent span prefix; see :func:`agent_span` for the emitted name.
+SPAN_AGENT = "invoke_agent"
+#: Legacy pre-0.3.0 root span prefix accepted by :func:`is_agent_span` during transition.
+LEGACY_SPAN_AGENT = "agent"
 
 
 def agent_span(agent_name: str) -> str:
-    """The root span's name: ``agent <name>``, e.g. ``agent research-team``.
-
-    Named after the agent because the span name is what a trace UI lists. Every root span used
-    to be called just "agent", so a supervisor and its three specialists appeared as four
-    identical rows in Opik and the one detail telling them apart lived in an attribute the UI
-    does not surface. The ``agent `` prefix keeps them greppable and sorted together, and
-    matches OTel's GenAI convention of naming an agent span after its agent.
-    """
+    """Return the OTel GenAI root span name ``invoke_agent <name>`` (or ``invoke_agent``)."""
     return f"{SPAN_AGENT} {agent_name}" if agent_name else SPAN_AGENT
+
+
+def is_agent_span(name: str) -> bool:
+    """Whether ``name`` is an agent span, matching both GenAI and legacy transition names."""
+    return (
+        name == SPAN_AGENT
+        or name.startswith(f"{SPAN_AGENT} ")
+        or name == LEGACY_SPAN_AGENT
+        or name.startswith(f"{LEGACY_SPAN_AGENT} ")
+    )
 
 
 SPAN_MODEL = "model"  # the model span's PREFIX; see model_span() for the name actually emitted
@@ -93,8 +99,10 @@ SPAN_OUTPUT_VALIDATE = "output.validate"
 SPAN_VOICE_TURN = "voice.turn"
 #: ``node.<name>`` — a LangGraph node / ADK step (repeats per node).
 NODE_PREFIX = "node."
-#: ``tool.<name>`` — one span per tool invocation.
-TOOL_PREFIX = "tool."
+#: ``execute_tool <name>`` — one span per tool invocation (OTel GenAI convention).
+TOOL_PREFIX = "execute_tool "
+#: Legacy pre-0.3.0 tool span prefix accepted by :func:`is_tool_span` during transition.
+LEGACY_TOOL_PREFIX = "tool."
 
 
 def node_span(name: str) -> str:
@@ -103,13 +111,25 @@ def node_span(name: str) -> str:
 
 
 def tool_span(name: str) -> str:
-    """Return the canonical span name for a tool invocation, e.g. ``tool.search``."""
+    """Return the OTel GenAI span name for a tool invocation, e.g. ``execute_tool search``."""
     return f"{TOOL_PREFIX}{name}"
 
 
+def is_tool_span(name: str) -> bool:
+    """Whether ``name`` is a tool span, matching both GenAI and legacy transition names."""
+    return name.startswith(TOOL_PREFIX) or name.startswith(LEGACY_TOOL_PREFIX)
+
+
 # --- GenAI semantic-convention attribute keys (§4.2) ------------------------------------------
-GEN_AI_OPERATION_NAME = "gen_ai.operation.name"  # "chat" on model spans, "execute_tool" on tools
-GEN_AI_SYSTEM = "gen_ai.system"  # provider, e.g. "openai"/"anthropic"/"vertex_ai"
+GEN_AI_OPERATION_NAME = "gen_ai.operation.name"  # "invoke_agent" | "chat" | "execute_tool"
+GEN_AI_OPERATION_INVOKE_AGENT = "invoke_agent"
+GEN_AI_OPERATION_CHAT = "chat"
+GEN_AI_OPERATION_EXECUTE_TOOL = "execute_tool"
+#: OTel GenAI provider attribute (supersedes ``gen_ai.system``, which stays emitted in transition).
+GEN_AI_PROVIDER_NAME = "gen_ai.provider.name"
+GEN_AI_SYSTEM = "gen_ai.system"  # legacy mirror of gen_ai.provider.name during transition
+GEN_AI_AGENT_NAME = "gen_ai.agent.name"
+GEN_AI_CONVERSATION_ID = "gen_ai.conversation.id"
 GEN_AI_REQUEST_MODEL = "gen_ai.request.model"
 GEN_AI_RESPONSE_MODEL = "gen_ai.response.model"
 GEN_AI_REQUEST_TEMPERATURE = "gen_ai.request.temperature"
@@ -129,6 +149,9 @@ AS_REASONING = "agentship.reasoning"
 GEN_AI_RESPONSE_FINISH_REASONS = "gen_ai.response.finish_reasons"
 GEN_AI_TOOL_NAME = "gen_ai.tool.name"
 GEN_AI_TOOL_CALL_ID = "gen_ai.tool.call.id"
+#: Tool arguments/result — emitted **only** when ``capture_content`` is true (PHI gate, §4.6).
+GEN_AI_TOOL_CALL_ARGUMENTS = "gen_ai.tool.call.arguments"
+GEN_AI_TOOL_CALL_RESULT = "gen_ai.tool.call.result"
 #: Prompt/response content — emitted **only** when ``capture_content`` is true (PHI gate, §4.6).
 GEN_AI_INPUT_MESSAGES = "gen_ai.input.messages"
 GEN_AI_OUTPUT_MESSAGES = "gen_ai.output.messages"

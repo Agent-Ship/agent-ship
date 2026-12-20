@@ -14,11 +14,17 @@ change.
   `agentship-core`, so an engine or eval hook reads the tracing contract with
   nothing but the kernel installed. The concrete OTel implementation lives
   behind the seam in the separate `agentship-observability` package.
-- **The full trace tree.** One interaction is one trace: a root `agent` span
-  (`SPAN_AGENT`) wrapping `node.<name>` → `model` → `tool.<name>` children, plus
-  `guardrail.*` / `memory.*` spans. Each `model` span carries the OTel GenAI
-  attributes (`gen_ai.usage.input_tokens`, `gen_ai.request.model`, …) plus
-  AgentShip's `agentship.cost.usd` / `agentship.latency.ms`.
+- **The full trace tree.** One interaction is one trace using OpenTelemetry GenAI
+  semantic conventions: a root `invoke_agent <name>` span (`SPAN_AGENT`) wrapping
+  `node.<name>` → `chat <model>` → `execute_tool <name>` children, plus
+  `guardrail.*` / `memory.*` spans. Root spans carry `gen_ai.operation.name=invoke_agent`,
+  `gen_ai.agent.name`, and `gen_ai.conversation.id`; model spans carry
+  `gen_ai.operation.name=chat`, `gen_ai.provider.name`, `gen_ai.request.model`,
+  `gen_ai.usage.*`, and `agentship.cost.usd` / `agentship.latency.ms`; tool spans carry
+  `gen_ai.operation.name=execute_tool`, `gen_ai.tool.name`, and (when
+  `capture_content: true`) `gen_ai.tool.call.arguments` / `gen_ai.tool.call.result`.
+  Legacy `agentship.*`, `thread_id`, and `gen_ai.system` keys remain emitted during the
+  transition so existing dashboards keep working.
 - **OTLP/HTTP export, config-swap only.** Exporters (`console`, `phoenix`,
   `langfuse`, `langsmith`, `opik`) each build an OTel `SpanProcessor`; Phoenix is
   the recommended OSS backend, reached over the standard OTLP/HTTP exporter (no
@@ -64,17 +70,17 @@ an observer directly, call
 Assert on the trace tree offline, with no collector, using `RecordingObserver`:
 
 ```python
-from agentship.observability import RecordingObserver, SpanKind
+from agentship.observability import RecordingObserver, SpanKind, semconv
 
 observer = RecordingObserver()
-with observer.span("agent", SpanKind.AGENT):
+with observer.span(semconv.agent_span("assistant"), SpanKind.AGENT):
     with observer.span("node.solve", SpanKind.INTERNAL):
-        with observer.span("model", SpanKind.LLM):
+        with observer.span(semconv.model_span("gpt-4o-mini"), SpanKind.LLM):
             pass
 
 trace = observer.trace_view()  # frozen TraceView
-assert trace.root.name == "agent"
-assert [s.name for s in trace.model_spans()] == ["model"]
+assert semconv.is_agent_span(trace.root.name)
+assert [s.name for s in trace.model_spans()] == ["chat gpt-4o-mini"]
 ```
 
 ## One runnable example

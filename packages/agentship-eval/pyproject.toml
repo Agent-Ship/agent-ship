@@ -1,0 +1,26 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "agentship-eval"
+version = "0.0.4"
+description = "AgentShip evals and experiments — content-addressed datasets, pluggable scorers, offline runner, and baseline-vs-variant experiments."
+readme = "README.md"
+requires-python = ">=3.13"
+license = "Apache-2.0"
+dependencies = [
+    "agentship-core==0.0.4",
+]
+
+# Built-in scorers register via entry points so external packages (e.g. Kitaru,
+# RAGAS) plug into the same group with no core or eval edits.
+[project.entry-points."agentship.scorers"]
+contains = "agentship_eval.scorers:ContainsScorer"
+exact = "agentship_eval.scorers:ExactMatchScorer"
+regex = "agentship_eval.scorers:RegexScorer"
+json_fields = "agentship_eval.scorers:JsonFieldsScorer"
+llm_judge = "agentship_eval.scorers:LLMJudgeScorer"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/agentship_eval"]

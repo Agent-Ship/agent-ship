@@ -68,7 +68,7 @@ def test_conf_obs_2_model_span_carries_cost_and_token_keys() -> None:
 
 def test_conf_obs_3_span_names_are_frozen() -> None:
     """CONF-OBS-3: the §4.1 span names match the golden list in SEMCONV.md (byte-stable)."""
-    assert semconv.SPAN_AGENT == "agent"
+    assert semconv.SPAN_AGENT == "invoke_agent"
     assert semconv.SPAN_MODEL == "model"
     assert semconv.SPAN_GUARDRAIL_INPUT == "guardrail.input"
     assert semconv.SPAN_GUARDRAIL_OUTPUT == "guardrail.output"
@@ -76,7 +76,7 @@ def test_conf_obs_3_span_names_are_frozen() -> None:
     assert semconv.SPAN_MEMORY_WRITE == "memory.write"
     assert semconv.SPAN_OUTPUT_VALIDATE == "output.validate"
     assert semconv.node_span("classify") == "node.classify"
-    assert semconv.tool_span("search") == "tool.search"
+    assert semconv.tool_span("search") == "execute_tool search"
 
 
 async def test_conf_obs_4_capture_off_leaks_no_content() -> None:
@@ -131,7 +131,7 @@ def test_conf_obs_6_trace_view_shape_and_replay_hash_are_frozen() -> None:
             pass
     view = obs.trace_view()
     assert hasattr(view, "spans") and hasattr(view, "model_spans") and hasattr(view, "tool_calls")
-    assert list(view.tool_calls())[0].name == "tool.search"
+    assert list(view.tool_calls())[0].name == "execute_tool search"
 
     same = {"model": "m", "messages": [{"role": "user", "content": "x"}]}
     changed = {"model": "m", "messages": [{"role": "user", "content": "y"}]}

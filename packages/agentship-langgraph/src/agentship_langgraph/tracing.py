@@ -234,9 +234,11 @@ class ObservabilityCallback(AsyncCallbackHandler):
         model_id = _model_id(serialized, kwargs)
         flat = _flatten_messages(messages)
         params = kwargs.get("invocation_params") or {}
+        provider = _provider_of(model_id)
         attrs: dict[str, Any] = {
-            semconv.GEN_AI_OPERATION_NAME: "chat",
-            semconv.GEN_AI_SYSTEM: _provider_of(model_id),
+            semconv.GEN_AI_OPERATION_NAME: semconv.GEN_AI_OPERATION_CHAT,
+            semconv.GEN_AI_PROVIDER_NAME: provider,
+            semconv.GEN_AI_SYSTEM: provider,
             semconv.GEN_AI_REQUEST_MODEL: model_id,
             semconv.AS_REPLAY_REQUEST_HASH: request_hash(
                 {"model": model_id, "messages": flat, "optional_params": params}
@@ -271,9 +273,11 @@ class ObservabilityCallback(AsyncCallbackHandler):
     ) -> None:
         """Open a ``model`` span for a text-completion (non-chat) call."""
         model_id = _model_id(serialized, kwargs)
+        provider = _provider_of(model_id)
         attrs: dict[str, Any] = {
-            semconv.GEN_AI_OPERATION_NAME: "chat",
-            semconv.GEN_AI_SYSTEM: _provider_of(model_id),
+            semconv.GEN_AI_OPERATION_NAME: semconv.GEN_AI_OPERATION_CHAT,
+            semconv.GEN_AI_PROVIDER_NAME: provider,
+            semconv.GEN_AI_SYSTEM: provider,
             semconv.GEN_AI_REQUEST_MODEL: model_id,
             semconv.AS_REPLAY_REQUEST_HASH: request_hash(
                 {"model": model_id, "messages": list(prompts), "optional_params": {}}
@@ -344,13 +348,14 @@ class ObservabilityCallback(AsyncCallbackHandler):
         """Open a ``tool.<name>`` span, tagging the MCP server when the tool came from one."""
         name = (serialized or {}).get("name") or "tool"
         attrs: dict[str, Any] = {
-            semconv.GEN_AI_OPERATION_NAME: "execute_tool",
+            semconv.GEN_AI_OPERATION_NAME: semconv.GEN_AI_OPERATION_EXECUTE_TOOL,
             semconv.GEN_AI_TOOL_NAME: name,
         }
         if server := self._mcp_servers.get(name):
             attrs[semconv.AS_TOOL_MCP_SERVER] = server
         if self._capture_content:
             payload = redact_pii(_json(inputs) if inputs else str(input_str))
+            attrs[semconv.GEN_AI_TOOL_CALL_ARGUMENTS] = payload
             attrs[semconv.GEN_AI_INPUT_MESSAGES] = payload
             # The tool's arguments, under the key a trace UI renders — otherwise a tool row
             # shows its name and nothing about what it was actually called with.
@@ -363,7 +368,11 @@ class ObservabilityCallback(AsyncCallbackHandler):
         if span is not None and self._capture_content:
             captured = redact_pii(str(output))
             span.set_attributes(
-                {semconv.GEN_AI_OUTPUT_MESSAGES: captured, semconv.OI_OUTPUT_VALUE: captured}
+                {
+                    semconv.GEN_AI_TOOL_CALL_RESULT: captured,
+                    semconv.GEN_AI_OUTPUT_MESSAGES: captured,
+                    semconv.OI_OUTPUT_VALUE: captured,
+                }
             )
         self._close(run_id)
 

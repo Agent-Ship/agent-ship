@@ -128,7 +128,7 @@ def test_trace_view_accessors_find_models_and_tools() -> None:
     view = obs.trace_view()
     assert [s.name for s in view.model_spans()] == ["model"]
     tools = list(view.tool_calls())
-    assert [t.name for t in tools] == ["tool.search"]
+    assert [t.name for t in tools] == [semconv.tool_span("search")]
     assert tools[0].attrs["q"] == "x"
     # spans(name) filters; spans() yields the whole tree.
     assert len(list(view.spans())) == 4
