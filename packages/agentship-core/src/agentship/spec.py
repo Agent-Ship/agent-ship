@@ -388,6 +388,25 @@ class VoiceSpec(BaseModel):
     fallback_text: str = "Sorry — something went wrong on my end."
 
 
+class ShortTermMemorySpec(BaseModel):
+    """Within-session context trimming: window, token budget, or model summarization."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    strategy: Literal["window", "tokens", "summarize"] = "window"
+    max_turns: int = Field(default=20, ge=1)
+    max_tokens: int = Field(default=8000, ge=1)
+    keep_recent: int = Field(default=4, ge=1)
+
+
+class MemorySpec(BaseModel):
+    """Declarative ``memory:`` block combining optional short-term and long-term memory."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    short_term: ShortTermMemorySpec | None = None
+
+
 class AgentSpec(BaseModel):
     """The declarative definition of an agent (the authoring/control layer).
 
@@ -460,6 +479,9 @@ class AgentSpec(BaseModel):
     #: How to run this agent over live audio. Absent → the agent is text-only; see
     #: :class:`VoiceSpec`. Keys stay in the environment, so this block is safe to commit.
     voice: VoiceSpec | None = None
+    #: Within-session context trimming (window, tokens, summarize). Absent → the full
+    #: checkpointed history is sent to the model every turn; see :class:`MemorySpec`.
+    memory: MemorySpec | None = None
     durability: Literal["none", "checkpoint", "workflow"] = "none"
     # NOTE: the *runtime checkpoint-flush mode* (LangGraph's ``ainvoke(durability=…)``:
     # sync/async/exit) is deliberately NOT a spec field. It is an engine implementation
@@ -467,11 +489,9 @@ class AgentSpec(BaseModel):
     # for a flush-timing knob — so the LangGraph engine picks the strongest flush mode
     # internally (``sync``) and never leaks the vendor's vocabulary into portable YAML.
 
-    # NOTE: ``memory`` / ``guardrails`` / ``auth`` blocks are deliberately absent
-    # here. Per the grow-per-pillar rule they land with their own phases — memory
-    # (P08), guardrails (P07), auth (P04) — each carrying the validation and the
-    # engine wiring that makes the block real. Adding empty stubs now would be an
-    # over-claim the capability gate could not honour, so they are left out.
+    # NOTE: ``guardrails`` / ``auth`` blocks are deliberately absent here. Per the
+    # grow-per-pillar rule they land with their own phases, each carrying the validation and
+    # engine wiring that makes the block real.
 
     @model_validator(mode="after")
     def _check_coherence(self) -> AgentSpec:

@@ -44,6 +44,7 @@ from typing_extensions import TypedDict
 from . import models
 from .agent import LangGraphAgent
 from .durability import open_checkpointer, open_turn_state
+from .memory import make_short_term, select_short_term_messages
 from .templates import build_single, resolve_template
 from .templates.graph_supervisor import INTERNAL_NODES as SUPERVISOR_INTERNAL_NODES
 from .tools import ToolCallLogger
@@ -239,13 +240,8 @@ class _CompiledAgent:
         return self.graph.builder
 
     def initial_messages(self, text: str, *, resuming: bool = False) -> list:
-        """Build the seed messages for one turn: the user's input, and the system prompt once.
-
-        ``resuming`` means this thread already holds a conversation, so the system prompt is
-        already in it. Re-seeding it every turn appended a fresh copy each time — twelve turns
-        stored twelve identical system messages — which grows the context the model must read,
-        costs tokens on every subsequent turn, and repeats an instruction the model has already
-        been given. The message channel accumulates now; it did not when this was written.
+        """Build the turn seed messages: the system prompt once (skipped when ``resuming``)
+        and the user input.
         """
         messages: list = []
         if self.system_prompt and not resuming:
@@ -309,6 +305,7 @@ class LangGraphEngine(Engine):
         confined to this adapter; the core never sees one.
         """
         model = self._resolve_model(spec)
+        short_term = make_short_term(spec.memory, model)
         # {tool_name: mcp_server_name} for whatever the MCP servers supplied, so a tool span can
         # name the server it actually called instead of looking like local code.
         mcp_servers: dict[str, str] = {}
@@ -336,14 +333,14 @@ class LangGraphEngine(Engine):
             graph, members = build_declarative_supervisor(spec, model)
             prompt_owned_by_graph = True
         else:
-            template_body = resolve_template(spec)
+            template_body = (
+                build_single(spec, short_term=short_term)
+                if spec.template == "single"
+                else resolve_template(spec)
+            )
             if template_body is None and tools:
-                # The default graph only calls the model; it has no node that executes a tool. A
-                # spec that declares tools (or MCP servers) but no template means "an agent with
-                # these tools", which is the `single` template. Falling through instead bound
-                # nothing, and the model answered from its own knowledge with no error.
                 _engine_logger.debug("tools declared without a template: using template=single")
-                template_body = build_single(spec)
+                template_body = build_single(spec, short_term=short_term)
             if template_body is not None:
                 _engine_logger.debug(
                     "build path=template template=%s model=%s tools=%d",
@@ -355,7 +352,7 @@ class LangGraphEngine(Engine):
                 prompt_owned_by_graph = True
             else:
                 _engine_logger.debug("build path=default-graph model=%s", spec.model)
-                graph = self._build_graph(model)
+                graph = self._build_graph(model, short_term=short_term)
         compiled = graph if isinstance(graph, CompiledStateGraph) else graph.compile()
         from agentship.skills import render_agent_prompt
 
@@ -459,16 +456,30 @@ class LangGraphEngine(Engine):
                 )
         return tools
 
-    def _build_graph(self, model: BaseChatModel) -> Any:
+    def _build_graph(self, model: BaseChatModel, short_term: Any = None) -> Any:
         """Wire and compile the minimal ``START → agent → END`` graph for ``model``."""
+        if short_term is None:
 
-        def call_model(state: _AgentState) -> dict:
-            """Invoke the chat model on the current messages, appending its reply."""
-            reply = model.invoke(state["messages"])
-            return {"messages": [*state["messages"], reply]}
+            def call_model(state: _AgentState) -> dict:
+                reply = model.invoke(state["messages"])
+                return {"messages": [*state["messages"], reply]}
+
+            node: Any = call_model
+        else:
+
+            async def call_model_trimmed(state: _AgentState) -> dict:
+                context = await select_short_term_messages(short_term, state["messages"])
+                reply = (
+                    await model.ainvoke(context)
+                    if hasattr(model, "ainvoke")
+                    else model.invoke(context)
+                )
+                return {"messages": [reply]}
+
+            node = call_model_trimmed
 
         builder = StateGraph(_AgentState)
-        builder.add_node("agent", call_model)
+        builder.add_node("agent", node)
         builder.add_edge(START, "agent")
         builder.add_edge("agent", END)
         return builder.compile()
@@ -890,9 +901,10 @@ class LangGraphEngine(Engine):
                                 )
                     continue
                 message, metadata = payload
-                # A supervisor's classify node emits the routing label, which is bookkeeping,
-                # not the reply. Streaming it prefixed the answer with "web_researcher".
-                if (metadata or {}).get("langgraph_node") in compiled.internal_nodes:
+                meta = metadata or {}
+                if meta.get("langgraph_node") in compiled.internal_nodes or (
+                    "agentship:internal" in (meta.get("tags") or ())
+                ):
                     continue
                 if isinstance(message, AIMessageChunk):
                     if message.content or (message.additional_kwargs or {}).get(

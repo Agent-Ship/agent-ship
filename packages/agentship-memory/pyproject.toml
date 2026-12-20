@@ -1,0 +1,15 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "agentship-memory"
+version = "0.0.4"
+description = "Short-term memory contracts and strategies (window, tokens, summarize) for AgentShip."
+readme = "README.md"
+requires-python = ">=3.13"
+license = "Apache-2.0"
+dependencies = ["agentship-core==0.0.4"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/agentship_memory"]
