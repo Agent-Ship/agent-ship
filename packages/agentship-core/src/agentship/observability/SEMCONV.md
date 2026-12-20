@@ -136,6 +136,17 @@ The spoken text is content, so it rides the existing `input.value` / `output.val
 same `capture_content` gate as every other span — a transcript is exactly as sensitive as a prompt,
 and inventing a second pair of keys would mean a second gate to get wrong.
 
+### 2.5 Long-term memory
+
+Emitted on `memory.recall` and `memory.write` spans. Record content and queries are PHI-gated on
+`capture_content` via `input.value` / `output.value`.
+
+| Key | Constant | Notes |
+|---|---|---|
+| `agentship.memory.store` | `AS_MEMORY_STORE` | `"memory"` \| `"postgres"` |
+| `agentship.memory.count` | `AS_MEMORY_COUNT` | records recalled or written |
+| `agentship.memory.limit` | `AS_MEMORY_LIMIT` | requested recall limit (`memory.recall`) |
+
 ## 3. `TraceView` read-port (§4.9)
 
 The finished span tree exposed read-only, backend-agnostic, built from the in-process capture so

@@ -1,14 +1,10 @@
 # agentship-memory
 
-Short-term memory contracts and strategies for AgentShip: within a session, the thread's
-messages are trimmed to fit the model's context — by window, token budget, or model
-summarization. Conversation storage itself stays in the LangGraph checkpointer (ADR 0003).
+Short-term (within-session context selection) and long-term (cross-session fact storage) memory
+contracts, built-in plugins (`memory`, `postgres`, `mem0`), and conformance suite for AgentShip.
 
 ```bash
-pip install agentship-memory
-```
-
-```yaml
-memory:
-  short_term: {strategy: summarize, max_tokens: 8000, keep_recent: 4}
+pip install agentship-memory                # contracts + short-term + in-memory store
+pip install "agentship-memory[postgres]"    # + Postgres/pgvector store
+pip install "agentship-memory[mem0]"        # + Mem0 store
 ```

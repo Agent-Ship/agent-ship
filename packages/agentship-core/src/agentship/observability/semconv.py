@@ -197,3 +197,10 @@ AS_VOICE_TTFA_MS = "agentship.voice.ttfa.ms"
 #: The stage that took the largest share of this turn — the answer to "what do I optimise next",
 #: computed once here rather than re-derived by every trace reader.
 AS_VOICE_SLOWEST_STAGE = "agentship.voice.slowest_stage"
+
+# --- Long-term memory -------------------------------------------------------------------------
+#: Safe structural attributes on ``memory.recall`` and ``memory.write`` spans. Record content
+#: itself travels only on ``OI_INPUT_VALUE`` / ``OI_OUTPUT_VALUE`` when ``capture_content`` is on.
+AS_MEMORY_STORE = "agentship.memory.store"  # "memory" | "postgres"
+AS_MEMORY_COUNT = "agentship.memory.count"  # records recalled or written
+AS_MEMORY_LIMIT = "agentship.memory.limit"  # requested recall limit

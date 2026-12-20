@@ -14,7 +14,7 @@ import importlib.util
 import sys
 from collections.abc import Callable
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
@@ -383,12 +383,29 @@ class ShortTermMemorySpec(BaseModel):
     keep_recent: int = Field(default=4, ge=1)
 
 
+class LongTermMemorySpec(BaseModel):
+    """Cross-session user memory backed by any registered ``agentship.memory_stores`` plugin."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool = True
+    store: str = "memory"
+    recall_limit: int = Field(default=5, ge=1, le=50)
+    extract: bool = True
+    embedding_model: str | None = None
+    embedding_dimensions: int = Field(default=1536, ge=1)
+    require_vector_search: bool = False
+    require_bitemporal: bool = False
+    options: dict[str, Any] = Field(default_factory=dict)
+
+
 class MemorySpec(BaseModel):
     """Declarative ``memory:`` block combining optional short-term and long-term memory."""
 
     model_config = ConfigDict(extra="forbid")
 
     short_term: ShortTermMemorySpec | None = None
+    long_term: LongTermMemorySpec | None = None
 
 
 class AgentSpec(BaseModel):
@@ -463,8 +480,8 @@ class AgentSpec(BaseModel):
     #: How to run this agent over live audio. Absent → the agent is text-only; see
     #: :class:`VoiceSpec`. Keys stay in the environment, so this block is safe to commit.
     voice: VoiceSpec | None = None
-    #: Within-session context trimming (window, tokens, summarize). Absent → the full
-    #: checkpointed history is sent to the model every turn; see :class:`MemorySpec`.
+    #: Cross-session long-term memory scoped per ``(tenant_id, user_id)``. Absent → no long-term
+    #: memory (conversation history lives only in the session checkpoint); see :class:`MemorySpec`.
     memory: MemorySpec | None = None
     durability: Literal["none", "checkpoint", "workflow"] = "none"
     # NOTE: the *runtime checkpoint-flush mode* (LangGraph's ``ainvoke(durability=…)``:
