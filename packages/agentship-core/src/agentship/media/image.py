@@ -18,7 +18,7 @@ from ..errors import SpecError
 from ..registry import Registry
 
 #: The model ``generate_image`` uses when neither the tool nor ``AGENTSHIP_IMAGE_MODEL`` names one.
-DEFAULT_IMAGE_MODEL = "openai/gpt-image-1"
+DEFAULT_IMAGE_MODEL = "openai/gpt-image-2"
 
 
 @dataclass(frozen=True)
@@ -54,12 +54,12 @@ class StoredImage(BaseModel):
 class ImageModel(ABC):
     """The image-generation port. A provider implements :meth:`generate`; nothing else."""
 
-    #: The ``provider/model`` string this instance serves, e.g. ``openai/gpt-image-1``.
+    #: The ``provider/model`` string this instance serves, e.g. ``openai/gpt-image-2``.
     model_id: str
 
     @property
     def provider(self) -> str:
-        """The provider prefix of :attr:`model_id` (``openai`` for ``openai/gpt-image-1``)."""
+        """The provider prefix of :attr:`model_id` (``openai`` for ``openai/gpt-image-2``)."""
         return self.model_id.split("/", 1)[0] if "/" in self.model_id else self.model_id
 
     @abstractmethod

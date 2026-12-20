@@ -8,7 +8,7 @@ image goes to storage and the model gets back a small reference, never the bytes
 - **One port, any provider.** `ImageModel.generate(prompt, *, size, n, negative_prompt, style,
   seed)` returns `GeneratedImage` values (bytes, MIME type, width, height, model, revised prompt,
   cost). Models are picked by the same `provider/model` string as an agent's `model:`;
-  `openai/gpt-image-1` is the default. Anything LiteLLM supports works through
+  `openai/gpt-image-2` is the default. Anything LiteLLM supports works through
   `LiteLLMImageModel`; another provider registers a factory in `IMAGE_MODELS` under its prefix.
   `fake/<anything>` is a deterministic offline model for tests.
 - **A sink for the bytes.** An `ImageSink` stores each image and returns a `StoredImage`
@@ -19,7 +19,7 @@ image goes to storage and the model gets back a small reference, never the bytes
 - **A tool that returns references.** `generate_image` answers the model with:
 
   ```json
-  {"model": "openai/gpt-image-1", "prompt": "a person doing a bodyweight squat, side view",
+  {"model": "openai/gpt-image-2", "prompt": "a person doing a bodyweight squat, side view",
    "images": [{"asset_id": "a1b2…", "uri": "https://…", "mime": "image/png",
                "width": 1024, "height": 1024, "revised_prompt": null}]}
   ```
@@ -41,7 +41,7 @@ tools: [generate_image]
 ```bash
 pip install "agentship-sdk[images]"   # or agentship-core[images]
 export OPENAI_API_KEY=...
-export AGENTSHIP_IMAGE_MODEL=openai/gpt-image-1   # optional; this is the default
+export AGENTSHIP_IMAGE_MODEL=openai/gpt-image-2   # optional; this is the default
 ```
 
 Send images to your own store once at startup:
@@ -61,7 +61,7 @@ from agentship.tools.builtins.generate_image import make_generate_image_tool
 
 exercise_image = make_generate_image_tool(
     name="generate_exercise_image",
-    model="openai/gpt-image-1",
+    model="openai/gpt-image-2",
     sink=my_sink,
     default_size="1024x1024",
     max_images=1,
@@ -73,7 +73,7 @@ Your own tool can call the traced helper directly, e.g. to look in a library fir
 ```python
 from agentship.media import generate_images
 
-stored = await generate_images(prompt, model="openai/gpt-image-1", sink=my_sink, size="1024x1024")
+stored = await generate_images(prompt, model="openai/gpt-image-2", sink=my_sink, size="1024x1024")
 ```
 
 A custom sink is any object with `async def store(self, image, run) -> StoredImage`; `run.caller`
