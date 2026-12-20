@@ -223,6 +223,14 @@ class ModelParams(BaseModel):
     reasoning_effort: Literal["none", "minimal", "low", "medium", "high"] | None = None
 
 
+def _capture_media_env() -> str:
+    """The default media-capture mode from ``AGENTSHIP_CAPTURE_MEDIA`` (``none`` when unset/bad)."""
+    import os
+
+    value = os.getenv("AGENTSHIP_CAPTURE_MEDIA", "none")
+    return value if value in ("none", "reference", "attachment") else "none"
+
+
 class ObservabilitySpec(BaseModel):
     """The ``observability`` block on an :class:`AgentSpec`: whether and how to trace the agent.
 
@@ -252,6 +260,14 @@ class ObservabilitySpec(BaseModel):
     )
     #: PHI gate — when false (default), prompt/response content is never put on a span.
     capture_content: bool = False
+    #: Media gate — how captured media (voice audio, files, images) reaches the trace.
+    #: ``none`` (default): nothing. ``reference``: bytes go to the deployment's media sink and
+    #: the span carries only the reference. ``attachment``: additionally uploads to the trace
+    #: backend's attachment store where it supports one (Opik does). Media is as sensitive as
+    #: content, so this is independent of ``capture_content`` and conservative by default.
+    capture_media: Literal["none", "reference", "attachment"] = Field(
+        default_factory=lambda: _capture_media_env()
+    )
     #: Fraction of traces kept, 0.0–1.0. A root's keep/drop decision is inherited by its children.
     sample_ratio: float = 1.0
     #: Opt-in for exporters that ship spans off-box (e.g. LangSmith); false blocks that egress.
