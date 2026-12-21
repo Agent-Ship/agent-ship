@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import os
-import shutil
 
 import pytest
 from agentship.spec import SandboxSpec
@@ -48,8 +47,8 @@ def test_bridge_spec_carries_network_labels() -> None:
 
 
 LIVE = pytest.mark.skipif(
-    not os.environ.get("KUBECONFIG") and shutil.which("kubectl") is None,
-    reason="no cluster credentials on this host",
+    os.environ.get("AGENTSHIP_K8S_LIVE") != "1",
+    reason="live cluster test: set AGENTSHIP_K8S_LIVE=1 with a test cluster in kubeconfig",
 )
 
 
