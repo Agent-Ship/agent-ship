@@ -265,3 +265,11 @@ def media_attributes(role: str, ref: object) -> dict[str, object]:
         prefix + "sha256": getattr(ref, "sha256", None),
         prefix + "storage": getattr(ref, "storage", None),
     }
+
+
+# --- Long-term memory -------------------------------------------------------------------------
+#: Safe structural attributes on ``memory.recall`` and ``memory.write`` spans. Record content
+#: itself travels only on ``OI_INPUT_VALUE`` / ``OI_OUTPUT_VALUE`` when ``capture_content`` is on.
+AS_MEMORY_STORE = "agentship.memory.store"  # "memory" | "postgres"
+AS_MEMORY_COUNT = "agentship.memory.count"  # records recalled or written
+AS_MEMORY_LIMIT = "agentship.memory.limit"  # requested recall limit

@@ -1,0 +1,25 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "agentship-memory"
+version = "0.0.4"
+description = "Short-term and long-term memory contracts, built-in stores (in-memory, Postgres/pgvector, Mem0), and conformance kit for AgentShip."
+readme = "README.md"
+requires-python = ">=3.13"
+license = "Apache-2.0"
+dependencies = ["agentship-core==0.0.4"]
+
+[project.optional-dependencies]
+postgres = ["psycopg[binary]>=3.1"]
+mem0 = ["mem0ai>=0.1"]
+all = ["psycopg[binary]>=3.1", "mem0ai>=0.1"]
+
+[project.entry-points."agentship.memory_stores"]
+memory = "agentship_memory.stores.in_memory:InMemoryStore"
+postgres = "agentship_memory.stores.postgres:PostgresMemoryStore"
+mem0 = "agentship_memory.stores.mem0:Mem0MemoryStore"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/agentship_memory"]
