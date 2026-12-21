@@ -325,6 +325,13 @@ button.mic.hearing { animation: micpulse 1.2s ease-in-out infinite; }
 .lat .bar i.worst { background: var(--amber); }
 .lat .v { width: 48px; text-align: right; font-family: var(--mono); color: var(--t2); }
 #composer { flex: none; border-top: 1px solid var(--border); background: var(--surface); padding: 12px 18px 14px; }
+#attachments { max-width: 780px; margin: 0 auto; display: flex; gap: 8px; flex-wrap: wrap; }
+#attachments:empty { display: none; }
+#attachments .thumb { position: relative; width: 56px; height: 56px; border-radius: 8px; overflow: hidden; border: 1px solid var(--border); }
+#attachments .thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+#attachments .thumb.uploading { opacity: 0.5; }
+#attachments .thumb button { position: absolute; top: 1px; right: 1px; width: 16px; height: 16px; border-radius: 50%; border: none; background: rgba(0,0,0,0.65); color: #fff; font-size: 11px; line-height: 1; cursor: pointer; padding: 0; }
+.msg .bubble img.attached { max-width: 260px; border-radius: 8px; display: block; margin-top: 6px; }
 .composerinner { max-width: 780px; margin: 0 auto; display: flex; gap: 9px; align-items: flex-end; }
 #input {
   flex: 1; resize: none; min-height: 44px; max-height: 190px;
@@ -491,7 +498,10 @@ button.mic.hearing { animation: micpulse 1.2s ease-in-out infinite; }
         </div>
       </div>
       <div id="composer">
+        <div id="attachments"></div>
         <div class="composerinner">
+          <button class="iconbtn" id="attach" title="Attach an image — the agent sees it when its model can read images">📎</button>
+          <input type="file" id="attachinput" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden>
           <textarea id="input" rows="1" placeholder="Send a message…  (Enter to send, Shift+Enter for a newline)"></textarea>
           <button id="send">Send</button>
         </div>
@@ -1158,6 +1168,80 @@ function showPauseHint() {
 
 /* --- sending a turn ------------------------------------------------------ */
 
+/* --- attachments --------------------------------------------------------- */
+
+/* Images staged for the next turn: [{asset_id, mime, url, uploading}]. Uploads happen at
+   pick time, not send time — a turn's payload carries only the small asset ids, never the
+   bytes, so there is nothing large to retry if a turn fails. */
+chat.attachments = [];
+
+function pickAttachments() {
+  el("attachinput").click();
+}
+
+async function attachFiles(files) {
+  for (const file of files) {
+    const entry = { asset_id: null, mime: file.type, url: URL.createObjectURL(file), uploading: true };
+    chat.attachments.push(entry);
+    showAttachments();
+    try {
+      const key = apiKey();
+      const headers = { "Content-Type": file.type };
+      if (key) headers["Authorization"] = "Bearer " + key;
+      const response = await fetch("/v1/assets", { method: "POST", headers, body: file });
+      if (!response.ok) {
+        const problem = await readProblem(response);
+        throw new Error(problem.detail);
+      }
+      const ref = await response.json();
+      entry.asset_id = ref.asset_id;
+    } catch (err) {
+      chat.attachments = chat.attachments.filter((a) => a !== entry);
+      addMessage("failed", "Upload failed: " + err.message);
+    } finally {
+      entry.uploading = false;
+      showAttachments();
+    }
+  }
+}
+
+function dropAttachment(entry) {
+  chat.attachments = chat.attachments.filter((a) => a !== entry);
+  showAttachments();
+}
+
+// Paint the staged thumbnails above the composer.
+function showAttachments() {
+  const strip = el("attachments");
+  strip.innerHTML = "";
+  for (const entry of chat.attachments) {
+    const thumb = document.createElement("div");
+    thumb.className = "thumb" + (entry.uploading ? " uploading" : "");
+    const img = document.createElement("img");
+    img.src = entry.url;
+    thumb.appendChild(img);
+    const x = document.createElement("button");
+    x.textContent = "×";
+    x.title = "Remove";
+    x.addEventListener("click", () => dropAttachment(entry));
+    thumb.appendChild(x);
+    strip.appendChild(thumb);
+  }
+}
+
+/* Render the staged images into the user's own bubble, so the transcript shows what the
+   agent was actually shown. Uses the authenticated asset endpoint — the object URLs die
+   with the page, the asset ids do not. */
+function attachImagesTo(bubbleBody, attachments) {
+  for (const entry of attachments) {
+    if (!entry.asset_id) continue;
+    const img = document.createElement("img");
+    img.className = "attached";
+    img.src = entry.url;
+    bubbleBody.appendChild(img);
+  }
+}
+
 // Enable or disable the composer while a turn is in flight.
 function setBusy(busy) {
   chat.busy = busy;
@@ -1170,7 +1254,11 @@ function setBusy(busy) {
 async function sendTurn() {
   const input = el("input");
   const text = input.value.trim();
-  if (!text || chat.busy) return;
+  if ((!text && !chat.attachments.length) || chat.busy) return;
+  if (chat.attachments.some((a) => a.uploading)) {
+    addMessage("failed", "Still uploading — give it a second.");
+    return;
+  }
   if (!chat.selected) {
     // Silence here is what made the UI look broken: the message vanished with no reason.
     addMessage("failed", chat.agents.length
@@ -1180,15 +1268,20 @@ async function sendTurn() {
   }
   input.value = "";
   input.style.height = "auto";
-  addMessage("user", text);
+  const staged = chat.attachments;
+  const assets = staged.map((a) => a.asset_id).filter(Boolean);
+  chat.attachments = [];
+  showAttachments();
+  const userBubble = addMessage("user", text || "(image)");
+  attachImagesTo(userBubble, staged);
   setBusy(true);
   try {
     if (chat.resumeToken) {
       await resumeTurn(text);
     } else if (streamingOn() && (chat.selected.streaming || (chat.selected.capabilities || {}).streaming)) {
-      await streamTurn(text);
+      await streamTurn(text, assets);
     } else {
-      await invokeTurn(text);
+      await invokeTurn(text, assets);
     }
   } catch (err) {
     addMessage("failed", err.message);
@@ -1200,7 +1293,7 @@ async function sendTurn() {
 }
 
 // One non-streaming turn through :invoke.
-async function invokeTurn(text) {
+async function invokeTurn(text, assets) {
   // :invoke returns once, at the end, so there are no frames to derive a status from. Say
   // "Working…" for the duration anyway: without it, turning streaming off removed the
   // status feature entirely and left the same silent wait it exists to fix.
@@ -1214,6 +1307,7 @@ async function invokeTurn(text) {
         input: text,
         session_id: chat.sessionId,
         overrides: modelOverride(),
+        assets: assets || [],
       }),
     });
     await showTurnResult(response);
@@ -1280,13 +1374,14 @@ function asText(output) {
 
 /* One streaming turn through :stream. EventSource cannot POST, so the SSE body
    is read off the fetch stream and framed here. */
-async function streamTurn(text) {
+async function streamTurn(text, assets) {
   const response = await callApi("/v1/agents/" + encodeURIComponent(chat.selected.name) + ":stream", {
     method: "POST",
     body: JSON.stringify({
       input: text,
       session_id: chat.sessionId,
       overrides: modelOverride(),
+      assets: assets || [],
     }),
   });
   if (!response.ok) {
@@ -1529,6 +1624,11 @@ function start() {
   el("clearframes").onclick = () => { el("frames").innerHTML = ""; };
   el("showkey").onchange = (event) => { el("keyinput").type = event.target.checked ? "text" : "password"; };
   el("send").onclick = sendTurn;
+  el("attach").onclick = pickAttachments;
+  el("attachinput").addEventListener("change", (e) => {
+    attachFiles(Array.from(e.target.files || []));
+    e.target.value = "";
+  });
   // Voice is a way of taking a turn in this conversation, so its control lives with Send.
   el("talk").onclick = toggleTalk;
   el("settings").onclick = (event) => { if (event.target === el("settings")) closeKeyDialog(); };

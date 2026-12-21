@@ -24,6 +24,20 @@ they were written before the project cut tagged releases.
 ## [Unreleased]
 
 ### Added
+- **Agents can now see images: upload a photo and ask about it (multimodal/VLM input).** Clients
+  upload an image once (`POST /v1/assets`) and reference it in any turn (`assets` on
+  `:invoke`/`:stream`); vision-capable models (gpt-4o, Claude, Gemini) receive the image and
+  answer about it. Bytes never enter prompts, history, checkpoints or traces — the conversation
+  carries a small content-addressed, tenant-namespaced reference (`asset://`) and the bytes are
+  materialized fresh at each model call, so checkpoints stay small and a continued or resumed
+  conversation never loses the image. Asking a text-only model to look at an image fails fast
+  with an error naming the model, and a text-only engine rejects image input at the capability
+  gate — nothing is ever silently dropped. The asset store is a deployment-configured port
+  (`AssetSink`: `memory`/`local` today; Azure Blob/S3 implement the same ABC next). Studio gains
+  an attach button with thumbnails, and sent images render in the user's own bubbles.
+
+
+### Added
 - **End-to-end Opik tracing for text and voice, with media.** A chat request now traces from
   `http.request` down through agent, node, model and tool spans with sub-agents nested under the
   tool that dispatched them, and a voice call from `ws.session` through `voice.session`,

@@ -17,7 +17,14 @@ from collections.abc import AsyncIterator, Sequence
 from typing import TYPE_CHECKING, Any
 
 from .context import Caller, RunContext, RunMode, current_run
-from .engines.base import ENGINES, Event, Result, ResumeToken, assert_spec_supported
+from .engines.base import (
+    ENGINES,
+    Event,
+    Result,
+    ResumeToken,
+    assert_parts_supported,
+    assert_spec_supported,
+)
 from .errors import CapabilityError, EngineNotFoundError, ResumeError, SpecError
 from .observability import (
     NoOpObserver,
@@ -169,6 +176,7 @@ class RunnableAgent:
         session_id: str | None = None,
         middlewares: Sequence[Middleware] = (),
         model: str | None = None,
+        parts: list | None = None,
     ) -> Result:
         """Run one turn and return a :class:`Result`.
 
@@ -231,7 +239,15 @@ class RunnableAgent:
                 try:
                     for mw in pipeline:
                         await mw.on_request(ctx)
-                    result = await self.engine.run(self.compiled, ctx.input_text, ctx)
+                    if parts:
+                        assert_parts_supported(self.engine.capabilities, parts)
+                        result = await self.engine.run(
+                            self.compiled, ctx.input_text, ctx, parts=parts
+                        )
+                    else:
+                        # A text-only turn calls the engine exactly as before — engines that
+                        # predate parts never see the keyword, so nothing breaks downstream.
+                        result = await self.engine.run(self.compiled, ctx.input_text, ctx)
                     for mw in reversed(pipeline):
                         result = await mw.on_response(ctx, result)
                 except (asyncio.CancelledError, GeneratorExit):
@@ -345,6 +361,7 @@ class RunnableAgent:
         user_id: str = "anonymous",
         session_id: str | None = None,
         model: str | None = None,
+        parts: list | None = None,
     ) -> AsyncIterator[Event]:
         """Stream events for one turn (allowed only if the engine declares streaming).
 
@@ -381,7 +398,12 @@ class RunnableAgent:
                 try:
                     for mw in self.middlewares:
                         await mw.on_request(ctx)
-                    async for event in self.engine.stream(self.compiled, ctx.input_text, ctx):
+                    if parts:
+                        assert_parts_supported(self.engine.capabilities, parts)
+                        events = self.engine.stream(self.compiled, ctx.input_text, ctx, parts=parts)
+                    else:
+                        events = self.engine.stream(self.compiled, ctx.input_text, ctx)
+                    async for event in events:
                         if (
                             capture
                             and event.type in ("content", "token")

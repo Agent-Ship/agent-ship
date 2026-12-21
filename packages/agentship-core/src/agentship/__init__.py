@@ -15,8 +15,10 @@ from .errors import (
     EngineNotFoundError,
     SpecError,
 )
+from .media.assets import AssetRef, AssetSink
 from .memory import MEMORY_STORES, resolve_memory_store
 from .middleware import Middleware
+from .parts import ContentPart, ImagePart, TextPart
 from .primitives.model_router import (
     DefaultModelRouter,
     ModelRouter,
@@ -66,4 +68,9 @@ __all__ = [
     "SpecError",
     "CapabilityError",
     "EngineNotFoundError",
+    "AssetRef",
+    "AssetSink",
+    "ContentPart",
+    "ImagePart",
+    "TextPart",
 ]
