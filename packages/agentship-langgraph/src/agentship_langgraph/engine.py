@@ -44,7 +44,15 @@ from typing_extensions import TypedDict
 from . import models
 from .agent import LangGraphAgent
 from .durability import open_checkpointer, open_turn_state
-from .memory import make_short_term, select_short_term_messages
+from .memory import (
+    LLMFactExtractor,
+    format_recalled_memories,
+    make_short_term,
+    recall_for_turn,
+    select_short_term_messages,
+    validate_memory_spec,
+    write_after_turn,
+)
 from .templates import build_single, resolve_template
 from .templates.graph_supervisor import INTERNAL_NODES as SUPERVISOR_INTERNAL_NODES
 from .tools import ToolCallLogger
@@ -194,6 +202,8 @@ class _CompiledAgent:
         bound_tools: list[str] | None = None,
         internal_nodes: frozenset[str] = frozenset(),
         mcp_servers: dict[str, str] | None = None,
+        memory_spec: Any = None,
+        fact_extractor: Any = None,
     ) -> None:
         """Bind the compiled graph, the optional system prompt, model id, and durability.
 
@@ -227,6 +237,8 @@ class _CompiledAgent:
         self.bound_tools = bound_tools or []
         self.internal_nodes = internal_nodes
         self.mcp_servers = mcp_servers or {}
+        self.memory_spec = memory_spec
+        self.fact_extractor = fact_extractor
 
     @property
     def builder(self) -> Any:
@@ -239,13 +251,17 @@ class _CompiledAgent:
         """
         return self.graph.builder
 
-    def initial_messages(self, text: str, *, resuming: bool = False) -> list:
-        """Build the turn seed messages: the system prompt once (skipped when ``resuming``)
-        and the user input.
+    def initial_messages(
+        self, text: str, *, resuming: bool = False, memory_context: str | None = None
+    ) -> list:
+        """Build turn seed messages: system prompt once (skipped when ``resuming``),
+        optional recalled memory, and the user input.
         """
         messages: list = []
         if self.system_prompt and not resuming:
             messages.append(SystemMessage(content=self.system_prompt))
+        if memory_context:
+            messages.append(SystemMessage(content=memory_context))
         messages.append(HumanMessage(content=text))
         return messages
 
@@ -304,6 +320,7 @@ class LangGraphEngine(Engine):
         it rather than compiling twice. Vendor (LangChain/LangGraph) types are
         confined to this adapter; the core never sees one.
         """
+        validate_memory_spec(spec.memory)
         model = self._resolve_model(spec)
         short_term = make_short_term(spec.memory, model)
         # {tool_name: mcp_server_name} for whatever the MCP servers supplied, so a tool span can
@@ -375,6 +392,12 @@ class LangGraphEngine(Engine):
             internal_nodes=(
                 getattr(authored, "internal_nodes", None)
                 or (SUPERVISOR_INTERNAL_NODES if spec.members else frozenset())
+            ),
+            memory_spec=spec.memory,
+            fact_extractor=(
+                LLMFactExtractor(model)
+                if spec.memory and spec.memory.long_term and spec.memory.long_term.enabled
+                else None
             ),
         )
 
@@ -685,17 +708,34 @@ class LangGraphEngine(Engine):
         _engine_logger.info(
             "checkpoint store=%s thread=%s flush=%s", store, thread_id, _CHECKPOINT_FLUSH_MODE
         )
+        memory_context = format_recalled_memories(
+            await recall_for_turn(compiled.memory_spec, conninfo, ctx, text)
+        )
         async with open_turn_state(conninfo, ctx) as saver:
             graph = self._with_checkpointer(compiled, saver)
             resuming = await self._has_history(saver, thread_id)
-            return await self._invoke_and_finalize(
+            result = await self._invoke_and_finalize(
                 graph,
-                {"messages": compiled.initial_messages(text, resuming=resuming)},
+                {
+                    "messages": compiled.initial_messages(
+                        text, resuming=resuming, memory_context=memory_context
+                    )
+                },
                 thread_id,
                 compiled.model_id,
                 durable=compiled.durability == "checkpoint",
                 mcp_servers=compiled.mcp_servers,
             )
+        if result.interrupt is None and isinstance(result.output, str):
+            await write_after_turn(
+                compiled.memory_spec,
+                conninfo,
+                ctx,
+                text,
+                result.output,
+                compiled.fact_extractor,
+            )
+        return result
 
     async def resume(
         self,
@@ -796,10 +836,23 @@ class LangGraphEngine(Engine):
         # having no idea what it had just said. Streaming is a delivery mode, not a different
         # kind of conversation, so it cannot come with a different set of guarantees.
         thread_id = ctx.conversation_key
-        async with open_turn_state(self._conninfo(), ctx) as saver:
+        conninfo = self._conninfo()
+        memory_context = format_recalled_memories(
+            await recall_for_turn(compiled.memory_spec, conninfo, ctx, text)
+        )
+        async with open_turn_state(conninfo, ctx) as saver:
             graph = self._with_checkpointer(compiled, saver)
             resuming = await self._has_history(saver, thread_id)
-            async for event in self._stream_graph(graph, compiled, text, thread_id, resuming):
+            async for event in self._stream_graph(
+                graph,
+                compiled,
+                text,
+                thread_id,
+                resuming,
+                ctx=ctx,
+                conninfo=conninfo,
+                memory_context=memory_context,
+            ):
                 yield event
 
     async def amend_conversation(
@@ -844,7 +897,16 @@ class LangGraphEngine(Engine):
             return False
 
     async def _stream_graph(
-        self, graph: Any, compiled: _CompiledAgent, text: str, thread_id: str, resuming: bool
+        self,
+        graph: Any,
+        compiled: _CompiledAgent,
+        text: str,
+        thread_id: str,
+        resuming: bool,
+        *,
+        ctx: RunContext,
+        conninfo: str | None = None,
+        memory_context: str | None = None,
     ) -> AsyncIterator[Event]:
         """Drive one streamed turn over ``graph``, already bound to a checkpointer."""
         # Two modes, because they carry different things: "messages" gives the model's
@@ -852,11 +914,16 @@ class LangGraphEngine(Engine):
         # the tool node's ToolMessage appears. Listening on messages alone is why tool
         # results were invisible to a streaming client.
         stream = graph.astream(
-            {"messages": compiled.initial_messages(text, resuming=resuming)},
+            {
+                "messages": compiled.initial_messages(
+                    text, resuming=resuming, memory_context=memory_context
+                )
+            },
             stream_mode=["messages", "updates"],
             config=self._thread_config(thread_id, compiled.mcp_servers),
         )
         streamed_content = False
+        collected_chunks: list[str] = []
         last_full_content: Any = None
         #: The pending interrupts, once the graph reports one. A streamed turn ends the same way
         #: whether it finished or paused — the events simply stop — so the difference has to be
@@ -917,6 +984,7 @@ class LangGraphEngine(Engine):
                             yield Event(type="reasoning", data=reasoning)
                         if answer:
                             streamed_content = True
+                            collected_chunks.append(answer)
                             yield Event(type="content", data=answer)
                 elif isinstance(message, AIMessage) and message.content:
                     # Same split for a whole (non-chunk) reply, so a model that does not
@@ -946,6 +1014,18 @@ class LangGraphEngine(Engine):
             yield Event(type="content", data=last_full_content)
         if interrupted:
             yield await self._pause_event(graph, compiled, thread_id, interrupted)
+        else:
+            assistant_text = (
+                "".join(collected_chunks) if streamed_content else str(last_full_content or "")
+            )
+            await write_after_turn(
+                compiled.memory_spec,
+                conninfo,
+                ctx,
+                text,
+                assistant_text,
+                compiled.fact_extractor,
+            )
         yield Event(type="done")
 
     async def _pause_event(
