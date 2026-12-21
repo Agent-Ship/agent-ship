@@ -46,6 +46,7 @@ SIBLINGS = (
     "agentship-voice",
     "agentship-sandbox",
     "agentship-sandbox-modal",
+    "agentship-sandbox-k8s",
 )
 
 _VERSION_LINE = re.compile(r'^version = "([^"]+)"$', re.M)
