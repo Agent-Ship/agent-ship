@@ -45,6 +45,7 @@ SIBLINGS = (
     # install a working voice agent from an index, which is the only way a stranger gets one.
     "agentship-voice",
     "agentship-sandbox",
+    "agentship-sandbox-modal",
 )
 
 _VERSION_LINE = re.compile(r'^version = "([^"]+)"$', re.M)
