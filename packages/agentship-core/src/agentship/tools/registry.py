@@ -14,6 +14,7 @@ import importlib
 from ..errors import SpecError
 from ..registry import Registry
 from .builtins.calculator import calculator
+from .builtins.generate_image import generate_image
 from .builtins.http_request import http_request
 from .builtins.scrape_url import scrape_url
 from .builtins.web_search import web_search
@@ -27,6 +28,7 @@ TOOLS.register("calculator", calculator)
 TOOLS.register("http_request", http_request)
 TOOLS.register("web_search", web_search)
 TOOLS.register("scrape_url", scrape_url)
+TOOLS.register("generate_image", generate_image)
 
 
 def resolve_tool(ref: str) -> Tool:

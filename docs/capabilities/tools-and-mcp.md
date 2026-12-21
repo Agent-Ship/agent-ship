@@ -7,9 +7,9 @@ vendor lock-in.
 ## What you get
 
 - **Native tools.** A vendor-neutral `Tool` (name + description + Pydantic
-  `args_schema` + callable) that the model calls. Four built-ins ship in
+  `args_schema` + callable) that the model calls. Five built-ins ship in
   `agentship.tools.builtins` — `calculator`, `http_request`, `web_search`,
-  `scrape_url` — and a `tools:` entry is either a registered name or a
+  `scrape_url`, [`generate_image`](image-generation.md) — and a `tools:` entry is either a registered name or a
   `module:function` pointing at your own.
 - **MCP servers.** An `mcp:` block declares local (`stdio`) *and* remote
   (`streamable_http`) servers in one place. Their tools are discovered and bound
@@ -100,7 +100,7 @@ rather than a passthrough of the library's config.
 
 - `agentship.tools.tool` — the vendor-free `Tool` type
 - `agentship.tools.registry` — name → `Tool` resolution
-- `agentship.tools.builtins` — `calculator`, `http_request`, `web_search`, `scrape_url`
+- `agentship.tools.builtins` — `calculator`, `http_request`, `web_search`, `scrape_url`, `generate_image`
 - `agentship.primitives.idempotency` — `call_once` / `idem_key` for side-effecting tools
 
 ## Status & limits
