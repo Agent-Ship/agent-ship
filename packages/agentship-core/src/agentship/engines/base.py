@@ -255,10 +255,20 @@ class Engine(ABC):
         """
 
     @abstractmethod
-    async def run(self, compiled: Any, text: str, ctx: RunContext) -> Result:
-        """Execute one turn and return a :class:`Result`."""
+    async def run(
+        self, compiled: Any, text: str, ctx: RunContext, *, parts: list | None = None
+    ) -> Result:
+        """Execute one turn and return a :class:`Result`.
 
-    async def stream(self, compiled: Any, text: str, ctx: RunContext) -> AsyncIterator[Event]:
+        ``parts`` is the turn's typed non-text input (e.g. :class:`ImagePart` values),
+        or ``None``/empty for a text-only turn. An engine that does not declare the part's
+        modality in ``multimodal_in`` must raise rather than silently drop it — the runtime
+        gate checks first, so reaching the engine with an unsupported part is an engine bug.
+        """
+
+    async def stream(
+        self, compiled: Any, text: str, ctx: RunContext, *, parts: list | None = None
+    ) -> AsyncIterator[Event]:
         """Stream events for one turn. Capability-gated on ``streaming``.
 
         The default asserts the capability (raising :class:`CapabilityError` since
@@ -307,6 +317,31 @@ class Engine(ABC):
         worth a warning, never an exception thrown at someone mid-conversation.
         """
         return False
+
+
+def assert_parts_supported(capabilities: EngineCapabilities, parts: list | None) -> None:
+    """Fail fast when a turn carries a modality the engine does not accept.
+
+    Run before every engine call that receives ``parts``: a text-only engine (empty
+    ``multimodal_in``) rejects any non-text part with a :class:`CapabilityError` naming
+    the modality, so input is never silently dropped on the floor.
+    """
+    if not parts:
+        return
+    for part in parts:
+        kind = getattr(part, "type", None)
+        if kind in (None, "text"):
+            continue
+        try:
+            modality = Modality(kind)
+        except ValueError:
+            raise CapabilityError(f"unknown content part type {kind!r}") from None
+        if modality not in capabilities.multimodal_in:
+            raise CapabilityError(
+                f"this engine does not accept {modality} input (multimodal_in is "
+                f"{sorted(m.value for m in capabilities.multimodal_in) or 'empty — text-only'}) "
+                f"— use a multimodal engine/model or remove the attachment"
+            )
 
 
 #: The single shared registry of engines, discovered via the entry-point group.

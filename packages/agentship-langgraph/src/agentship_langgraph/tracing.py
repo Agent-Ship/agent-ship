@@ -303,6 +303,11 @@ class ObservabilityCallback(AsyncCallbackHandler):
         **kwargs: Any,
     ) -> None:
         """Open a ``model`` span for a chat-model call, stamping request identity + replay hash."""
+        if (serialized or {}).get("id", [None])[-1] == "AssetResolvingChatModel":
+            # The vision wrapper is plumbing, not a model: it rewrites asset references and
+            # delegates. Its own start/end events are skipped so ONE model span opens per real
+            # provider call — the inner model's — instead of a mirrored pair per call.
+            return
         model_id = _model_id(serialized, kwargs)
         flat = _flatten_messages(messages)
         params = kwargs.get("invocation_params") or {}

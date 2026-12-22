@@ -65,6 +65,11 @@ def load_agents(agents_dir: Path) -> AgentRegistry:
 
 def build_from_env() -> FastAPI:
     """Assemble the service app from environment variables (the ``agentship serve`` factory)."""
+    from agentship.media.assets import configure_asset_sink_from_env
+
+    # The deployment's asset store (uploaded images), configured before anything serves so
+    # a turn can never run against a half-configured sink.
+    configure_asset_sink_from_env()
     agents_dir = Path(os.environ.get(ENV_AGENTS_DIR, "agents"))
     auth_name = os.environ.get(ENV_AUTH_PROVIDER, "api_key")
     auth = build_auth_provider(auth_name, _auth_config_from_env(auth_name))

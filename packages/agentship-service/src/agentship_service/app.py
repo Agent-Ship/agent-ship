@@ -34,6 +34,7 @@ from .registry import AgentRegistry
 from .routers import (
     a2a_router,
     agents_router,
+    assets_router,
     live_router,
     studio_router,
     tasks_router,
@@ -102,6 +103,7 @@ def create_app(
         )
 
     app.include_router(agents_router)
+    app.include_router(assets_router)
     app.include_router(live_router)
     app.include_router(voice_router)
     app.include_router(studio_router)
