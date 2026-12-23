@@ -106,7 +106,7 @@ places is the failure this project has actually hit, repeatedly.
 |---|---|---|
 | **Milestone** (`0.1.0`, `1.0.0`) | The goal — what "done" means for a version of the product | You, rarely |
 | **Release** (`0.0.4`, `0.1.0`) | A step on the way to a milestone | Cadence — cut when there is something worth shipping |
-| **`## [Unreleased]`** in the changelog | Exactly what the next release will contain | Every PR, as a side effect |
+| **`## [Unreleased]`** in the changelog, plus `changes/*.md` | Exactly what the next release will contain | Every PR, as a side effect |
 
 **Name a milestone after the version that closes it.** There is only one ladder here — the
 semantic version — and a milestone is a rung you are climbing toward, not a second numbering
@@ -171,14 +171,17 @@ The `build` job runs `--check` **before anything is published**, so a tag with n
 while it is still free to fix. `github-release` then publishes that section as the release body,
 with GitHub's generated commit list appended below it for anyone who wants the detail.
 
-Day to day: add entries under `## [Unreleased]` as you merge. Cutting a release is then just
-renaming that heading to the version and dating it.
+Day to day: each PR adds its entry as a file under `changes/` (see `changes/README.md`) rather
+than editing `## [Unreleased]`, so open PRs never conflict over the same lines. Cutting a release
+folds those files in with `python scripts/changelog.py --collect`, then renames the heading to
+the version and dates it.
 
 ## Cutting a release
 
 ```bash
 # 1. Notes first — the release gate checks for them, so write them before tagging.
-#    Rename `## [Unreleased]` in docs/CHANGELOG.md to `## [0.0.3] — <date>`.
+#    Fold changes/*.md in, then rename `## [Unreleased]` to `## [0.0.3] — <date>`.
+python scripts/changelog.py --collect
 python scripts/changelog.py --check 0.0.3
 
 # 2. Version across every package, plus every sibling pin.

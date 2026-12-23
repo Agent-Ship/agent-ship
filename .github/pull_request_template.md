@@ -29,10 +29,11 @@
 - [ ] If an engine capability was declared or changed, its conformance cell proves it.
   <!-- A capability is done when its cell passes, not when a box is ticked. -->
 - [ ] Public surface changes are reflected in `docs/capabilities/`.
-- [ ] `docs/CHANGELOG.md` has an entry under `## [Unreleased]`.
+- [ ] A changelog entry is in a new file under `changes/` (see `changes/README.md`).
   <!--
-    This is also how the next release gets its scope: the section accumulates an entry per
-    merged PR, so nothing separate has to track what ships next. The release workflow
+    Not in docs/CHANGELOG.md: every open PR editing the same lines put the queue in conflict.
+    This is also how the next release gets its scope: `--collect` folds an entry per
+    merged PR into `## [Unreleased]`, so nothing separate has to track what ships next. The release workflow
     publishes it verbatim, and a tag with no matching section fails the release.
   -->
 - [ ] A non-obvious design decision has an ADR in `docs/decisions/`.
