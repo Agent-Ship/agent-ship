@@ -11,6 +11,7 @@ import uuid
 
 from agentship.spec import IsolationLevel
 from agentship_sandbox import ExecResult, Runner, SandboxUnavailable
+from agentship_sandbox.contract import SandboxSession
 from pydantic import BaseModel, ConfigDict
 
 GROUP = "agents.x-k8s.io"
@@ -70,6 +71,7 @@ class KubernetesRunner(Runner):
     """Declares isolation from the configured RuntimeClass: ``runsc`` → ``gvisor``."""
 
     Options = KubernetesOptions
+    supports_sessions = True
 
     @property
     def isolation(self) -> IsolationLevel:
@@ -120,10 +122,13 @@ class KubernetesRunner(Runner):
                         "capabilities": {"drop": ["ALL"]},
                         "readOnlyRootFilesystem": True,
                     },
-                    "volumeMounts": [{"name": "tmp", "mountPath": "/tmp"}],
+                    "volumeMounts": [
+                        {"name": "tmp", "mountPath": "/tmp"},
+                        {"name": "work", "mountPath": "/work"},
+                    ],
                 }
             ],
-            "volumes": [{"name": "tmp", "emptyDir": {}}],
+            "volumes": [{"name": "tmp", "emptyDir": {}}, {"name": "work", "emptyDir": {}}],
         }
         if opts.runtime_class is None:
             pod_spec.pop("runtimeClassName")
@@ -296,3 +301,42 @@ class KubernetesRunner(Runner):
         finally:
             await self._delete(client, name)
         return self.result(code, out, err)
+
+    async def open_session(self) -> KubernetesSession:
+        """A session is the Sandbox CR's pod kept alive; calls are execs into it."""
+        client = self._load()
+        await self._ensure_policies(client)
+        name, pod_name = await self._create_and_wait(client)
+        return KubernetesSession(self, client, name, pod_name)
+
+
+class KubernetesSession(SandboxSession):
+    """A live agent-sandbox pod; ``close`` deletes its Sandbox CR."""
+
+    def __init__(self, runner: KubernetesRunner, client, name: str, pod_name: str) -> None:
+        super().__init__(runner.spec)
+        self.runner = runner
+        self.client = client
+        self.name = name
+        self.pod_name = pod_name
+
+    async def _exec(self, argv: list[str], *, stdin: str = "") -> ExecResult:
+        # ``timeout`` inside the pod: cutting the exec stream would strand the process.
+        # The pod's root is read-only, so calls run from the writable workdir.
+        inner = ["timeout", "-k", "5", str(int(self.spec.timeout_s) + 1), *argv]
+        wrapped = ["sh", "-c", f'cd {self.workdir} && exec "$@"', "sh", *inner]
+        try:
+            code, out, err = await asyncio.wait_for(
+                asyncio.to_thread(
+                    self.runner._exec_sync, self.client, self.pod_name, wrapped, stdin
+                ),
+                timeout=self.spec.timeout_s + 10,
+            )
+        except TimeoutError:
+            code, out, err = None, b"", b""
+        if code == 124:
+            code = None
+        return self.runner.result(code, out, err)
+
+    async def _destroy(self) -> None:
+        await self.runner._delete(self.client, self.name)

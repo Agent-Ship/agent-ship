@@ -12,7 +12,7 @@ from agentship.spec import IsolationLevel
 from pydantic import BaseModel, ConfigDict, Field
 
 from .._process import run_with_timeout
-from ..contract import ExecResult, Runner, SandboxUnavailable
+from ..contract import ExecResult, Runner, SandboxSession, SandboxUnavailable
 
 #: Runtimes stronger than a plain container, matched by name prefix.
 _RUNTIME_ISOLATION: dict[str, IsolationLevel] = {"runsc": "gvisor", "kata": "microvm"}
@@ -34,6 +34,7 @@ class DockerRunner(Runner):
     """No network, read-only root with a ``/tmp`` tmpfs, no capabilities, ``nobody``, and limits."""
 
     Options = DockerOptions
+    supports_sessions = True
 
     def __init__(self, spec, *, agent: str = "agent") -> None:
         super().__init__(spec, agent=agent)
@@ -125,3 +126,75 @@ class DockerRunner(Runner):
             on_timeout=kill_container,
         )
         return self.result(code, out, err)
+
+    async def open_session(self) -> DockerSession:
+        """Start the session's container: the ``run`` flags plus a ``/work`` tmpfs, detached."""
+        await self._preflight()
+        name = f"agentship-sbx-session-{uuid.uuid4().hex[:12]}"
+        base = self.run_args(name)
+        base.remove("--rm")
+        base.remove("-i")
+        base.insert(2, "-d")
+        base[-1:-1] = ["--tmpfs", "/work:rw,size=64m"]
+        proc = await asyncio.create_subprocess_exec(
+            *base,
+            "sleep",
+            "infinity",
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        out, err = await proc.communicate()
+        if proc.returncode != 0:
+            raise SandboxUnavailable(f"docker session container failed: {err.decode()}")
+        return DockerSession(self, name)
+
+
+class DockerSession(SandboxSession):
+    """One long-running container; calls go in through ``docker exec``.
+
+    ``timeout`` inside the container enforces the deadline because killing the
+    ``docker exec`` client would leave the sandboxed process running.
+    """
+
+    def __init__(self, runner: DockerRunner, name: str) -> None:
+        super().__init__(runner.spec)
+        self.runner = runner
+        self.name = name
+
+    async def _exec(self, argv: list[str], *, stdin: str = "") -> ExecResult:
+        timeout_s = self.spec.timeout_s
+        args = [
+            self.runner.options.binary,
+            "exec",
+            "-i",
+            "--workdir",
+            self.workdir,
+            self.name,
+            "timeout",
+            "-k",
+            "5",
+            str(int(timeout_s) + 1),
+            *argv,
+        ]
+
+        async def kill_client(proc) -> None:
+            with contextlib.suppress(ProcessLookupError):
+                proc.kill()
+
+        code, out, err = await run_with_timeout(
+            args, stdin=stdin, timeout_s=timeout_s + 10, on_timeout=kill_client
+        )
+        if code == 124:
+            code = None
+        return self.runner.result(code, out, err)
+
+    async def _destroy(self) -> None:
+        proc = await asyncio.create_subprocess_exec(
+            self.runner.options.binary,
+            "rm",
+            "-f",
+            self.name,
+            stdout=asyncio.subprocess.DEVNULL,
+            stderr=asyncio.subprocess.DEVNULL,
+        )
+        await proc.wait()

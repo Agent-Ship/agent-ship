@@ -78,11 +78,61 @@ async def check_no_host_secrets(spec: SandboxSpec) -> None:
     assert result.stdout.strip() == "None", result.render()
 
 
+async def check_session_persistence(spec: SandboxSpec) -> None:
+    """With ``session: true``, one call's files are visible to the session's later calls."""
+    if not spec.session:
+        return
+    runner = build_runner(spec)
+    session = await runner.open_session()
+    try:
+        await session.exec(["sh", "-c", "echo canary > persist.txt"])
+        probe = await session.exec(["sh", "-c", "cat persist.txt"])
+        assert probe.stdout.strip() == "canary", probe.render()
+    finally:
+        await session.close()
+
+
+async def check_sessions_are_isolated(spec: SandboxSpec) -> None:
+    """Two sessions of one runner share nothing: files stay inside their own session."""
+    if not spec.session:
+        return
+    runner = build_runner(spec)
+    first, second = await runner.open_session(), await runner.open_session()
+    try:
+        await first.exec(["sh", "-c", "echo one > only-mine.txt"])
+        probe = await second.exec(["sh", "-c", "cat only-mine.txt 2>&1 || echo absent"])
+        assert "absent" in probe.stdout, probe.render()
+    finally:
+        await first.close()
+        await second.close()
+
+
+async def check_file_roundtrip(spec: SandboxSpec) -> None:
+    """``put_file``/``get_file`` roundtrip binary content, and close destroys everything."""
+    if not spec.session:
+        return
+    runner = build_runner(spec)
+    session = await runner.open_session()
+    blob = bytes(range(256)) * 4
+    await session.put_file("bin/blob", blob)
+    assert await session.get_file("bin/blob") == blob, "binary roundtrip differs"
+    assert "bin/blob" in await session.list_files()
+    await session.close()
+    try:
+        await session.exec(["sh", "-c", "true"])
+    except Exception:  # noqa: BLE001 — a closed session must not silently keep working
+        return
+    raise AssertionError("a closed session still executes")
+
+
 CHECKS = (
     check_isolation_is_honest,
     check_network_off_by_default,
     check_timeout_kills,
     check_no_host_secrets,
+    check_session_persistence,
+    check_sessions_are_isolated,
+    check_file_roundtrip,
 )
 
 

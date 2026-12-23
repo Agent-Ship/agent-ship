@@ -130,3 +130,27 @@ agent's environment variables are not visible inside.
 - Sandboxing local `stdio` MCP servers.
 - Per-sandbox OTel spans.
 - Experiments and evals over team variants, run in a sandboxed lower environment.
+
+## Sessions and files
+
+By default every call starts from a fresh filesystem. With `session: true`, the agent keeps one
+persistent environment per conversation — files written in one call are visible to later calls,
+the shape ChatGPT and Claude use for their code execution:
+
+```yaml
+sandbox:
+  session: true
+  session_ttl_s: 1800      # idle sessions are destroyed after this; also the crash backstop
+  max_file_bytes: 10485760 # per-file cap for transfer in and out
+  tools: [run_python, write_file, read_file, list_files]
+```
+
+- The session key is the run context's tenant/agent/session triple, so two concurrent
+  conversations never share a filesystem — even for the same agent.
+- `write_file` / `read_file` / `list_files` let the model manage files in the session's working
+  directory; the host application can push input files in and pull artifacts out through the
+  same `SandboxSession` API (`put_file` / `get_file`).
+- Everything coming back out is untrusted input: size-capped bytes, never executed, paths
+  contained to the workdir.
+- A runner must declare session support; a `session: true` spec on one that cannot fails the
+  build. All four shipped runners support sessions.
