@@ -4,12 +4,12 @@ build-backend = "hatchling.build"
 
 [project]
 name = "agentship-memory"
-version = "0.0.4"
+version = "0.0.5"
 description = "Short-term and long-term memory contracts, built-in stores (in-memory, Postgres/pgvector, Mem0), and conformance kit for AgentShip."
 readme = "README.md"
 requires-python = ">=3.13"
 license = "Apache-2.0"
-dependencies = ["agentship-core==0.0.4"]
+dependencies = ["agentship-core==0.0.5"]
 
 [project.optional-dependencies]
 postgres = ["psycopg[binary]>=3.1"]
