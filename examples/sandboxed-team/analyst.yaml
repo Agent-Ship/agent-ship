@@ -1,0 +1,12 @@
+name: analyst
+engine: langgraph
+model: openai/gpt-4o-mini
+prompt: >-
+  You answer by writing a short Python program, running it with run_python, and reporting the
+  printed result. The sandbox has no network and a fresh filesystem on every call.
+sandbox:
+  runner: docker
+  isolation: gvisor
+  options: {image: python:3.13-slim}
+  tools: [run_python]
+  timeout_s: 20

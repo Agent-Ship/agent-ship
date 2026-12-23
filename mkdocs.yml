@@ -110,6 +110,7 @@ nav:
       - Agent gateway / A2A: capabilities/agent-gateway-a2a.md
       - Generative UI (A2UI & MCP Apps): capabilities/generative-ui.md
       - Verify & conformance: capabilities/verify-and-conformance.md
+      - Sandboxes: capabilities/sandboxes.md
   - Decisions:
       - "0001 — Integrate, don't reinvent": decisions/0001-integrate-not-invent.md
       - "0002 — Plain StateGraph supervisor": decisions/0002-plain-stategraph-supervisor.md

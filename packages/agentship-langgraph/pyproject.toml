@@ -12,6 +12,8 @@ license = "Apache-2.0"
 dependencies = [
     "agentship-core==0.0.5",
     "agentship-memory==0.0.5",
+    # The engine declares `sandbox`; the runner contract it binds is pure stdlib.
+    "agentship-sandbox==0.0.5",
     "langgraph>=0.2",
     "langchain-core>=0.3",
     "langchain-litellm>=0.1",  # the default model source: one `model:` string routes to any provider

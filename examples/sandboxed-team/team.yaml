@@ -1,0 +1,13 @@
+# A two-member team where only the analyst runs code — in its own gVisor sandbox.
+# Run: agentship run examples/sandboxed-team/team.yaml --input "What is the mean of 3, 9 and 27?"
+# Needs Docker with the gVisor runtime (`runsc install`); see docs/capabilities/sandboxes.md.
+name: sandboxed-team
+engine: langgraph
+model: openai/gpt-4o-mini
+members:
+  - name: analyst
+    ref: analyst.yaml
+    description: Answers questions that need calculation or data processing by running Python.
+  - name: writer
+    ref: writer.yaml
+    description: Writes and explains in plain prose; never runs code.

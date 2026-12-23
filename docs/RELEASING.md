@@ -252,6 +252,9 @@ the same owner/repo/workflow and differ only by **environment**:
 | `agentship-observability` | `pypi-agentship-observability` | `testpypi-agentship-observability` |
 | `agentship-cli` | `pypi-agentship-cli` | `testpypi-agentship-cli` |
 | `agentship-voice` | `pypi-agentship-voice` | `testpypi-agentship-voice` |
+| `agentship-sandbox` | `pypi-agentship-sandbox` | `testpypi-agentship-sandbox` |
+| `agentship-sandbox-modal` | `pypi-agentship-sandbox-modal` | `testpypi-agentship-sandbox-modal` |
+| `agentship-sandbox-k8s` | `pypi-agentship-sandbox-k8s` | `testpypi-agentship-sandbox-k8s` |
 | `agentship-sdk` | `pypi-agentship-sdk` | `testpypi-agentship-sdk` |
 
 Owner `Agent-Ship`, repository `agent-ship`, workflow `release.yml` for every row.
@@ -279,7 +282,8 @@ project it just created. So the first claim goes in two waves:
 4. Actions -> Release -> Run workflow    packages: <those three>
 ```
 
-That is how the original six were claimed. A package added later (`agentship-voice`) is a
+That is how the original six were claimed. A package added later (`agentship-voice`,
+`agentship-sandbox`) is a
 single pending publisher per index, so it fits in one step: register it, then run the workflow
 with `packages: agentship-voice` against that index.
 
@@ -300,6 +304,9 @@ Checked 2026-09-27 against both indexes.
 |---|---|---|
 | The original six | ✅ `0.0.2` live; `0.0.1` yanked | ✅ `0.0.1`, `0.0.2` |
 | `agentship-voice` | ❌ never published — name unclaimed | ❌ never published — name unclaimed |
+| `agentship-sandbox` | ❌ never published — name unclaimed | ❌ never published — name unclaimed |
+| `agentship-sandbox-modal` | ❌ never published — name unclaimed | ❌ never published — name unclaimed |
+| `agentship-sandbox-k8s` | ❌ never published — name unclaimed | ❌ never published — name unclaimed |
 
 `agentship-voice` joined the lockstep set in `0.0.3`, which was never released, so it has never
 been uploaded anywhere. `release.yml` publishes it on every tag, and a tag cannot publish a

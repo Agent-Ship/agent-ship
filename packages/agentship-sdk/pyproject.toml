@@ -52,6 +52,10 @@ service = [
 observability = [
     "agentship-observability==0.0.5",
 ]
+# Run an agent's generated code in a sandbox (runners + run_python/run_shell tools).
+sandbox = [
+    "agentship-sandbox==0.0.5",
+]
 # Talk to an agent. The framework extra is still needed on top — `agentship-voice[pipecat]` or
 # `[livekit]` — because which one you want is a real choice, not a default we can make for you.
 voice = [
@@ -66,6 +70,7 @@ all = [
     "agentship-service==0.0.5",
     "agentship-observability==0.0.5",
     "agentship-voice==0.0.5",
+    "agentship-sandbox==0.0.5",
 ]
 
 # Meta-package: no modules of its own, just dependencies.
