@@ -10,6 +10,7 @@ import os
 
 from agentship.spec import IsolationLevel
 from agentship_sandbox import ExecResult, Runner, SandboxUnavailable
+from agentship_sandbox.contract import SandboxSession
 from pydantic import BaseModel, ConfigDict
 
 #: Workspaces pinned to the retired 2024.10 builder reject image creation otherwise.
@@ -37,6 +38,7 @@ class ModalRunner(Runner):
     """Declares ``gvisor``: the floor of Modal's gVisor-or-microVM isolation."""
 
     Options = ModalOptions
+    supports_sessions = True
 
     @property
     def isolation(self) -> IsolationLevel:
@@ -76,6 +78,19 @@ class ModalRunner(Runner):
             return await _aio(modal.Sandbox.create, "sleep", "infinity", **kwargs)
         except Exception as exc:
             raise SandboxUnavailable(f"runner 'modal' cannot create a sandbox: {exc}") from exc
+
+    async def open_session(self) -> ModalSession:
+        """A session is the sandbox itself, kept alive; calls are execs into it."""
+        sandbox = await self._create_sandbox()
+        session = ModalSession(self, sandbox)
+        # Raw exec, not session.exec: the session's own ``cd`` needs the workdir to exist first.
+        code, _, err = await self._exec_on(sandbox, ["mkdir", "-p", session.workdir], "")
+        if code != 0:
+            await session.close()
+            raise SandboxUnavailable(
+                f"runner 'modal' cannot set up session workdir: {err.decode()}"
+            )
+        return session
 
     async def exec(self, argv: list[str], *, stdin: str = "") -> ExecResult:
         sandbox = await self._create_sandbox()
@@ -117,3 +132,51 @@ class ModalRunner(Runner):
             await _aio(sandbox.terminate)
         except Exception:  # noqa: BLE001 — termination is best-effort cleanup; the sandbox's own timeout is the backstop
             pass
+
+    async def _exec_on(
+        self, sandbox, argv: list[str], stdin: str
+    ) -> tuple[int | None, bytes, bytes]:
+        """One exec into an existing sandbox; timeout terminates nothing (the caller decides)."""
+        proc = await _aio(sandbox.exec, *argv)
+        if stdin:
+            proc.stdin.write(stdin.encode())
+        proc.stdin.write_eof()
+        drain = getattr(proc.stdin, "drain", None)
+        if drain is not None:
+            await _aio(drain)
+        timed_out = False
+        try:
+            await asyncio.wait_for(_aio(proc.wait), timeout=self.spec.timeout_s)
+        except TimeoutError:
+            timed_out = True
+
+        async def output(stream) -> bytes:
+            try:
+                return (await _aio(stream.read)).encode()
+            except Exception:  # noqa: BLE001 — dead stream, best-effort partial output
+                return b""
+
+        out, err = await output(proc.stdout), await output(proc.stderr)
+        return (None if timed_out else proc.returncode), out, err
+
+
+class ModalSession(SandboxSession):
+    """A live Modal sandbox plus per-call execs; ``close`` terminates it."""
+
+    def __init__(self, runner: ModalRunner, sandbox) -> None:
+        super().__init__(runner.spec)
+        self.runner = runner
+        self.sandbox = sandbox
+
+    async def _exec(self, argv: list[str], *, stdin: str = "") -> ExecResult:
+        # ``timeout`` inside the sandbox: killing the client side would strand the process.
+        # ``cd`` makes relative file writes land in the writable workdir.
+        inner = ["timeout", "-k", "5", str(int(self.spec.timeout_s) + 1), *argv]
+        wrapped = ["sh", "-c", f'cd {self.workdir} && exec "$@"', "sh", *inner]
+        code, out, err = await self.runner._exec_on(self.sandbox, wrapped, stdin)
+        if code == 124:
+            code = None
+        return self.runner.result(code, out, err)
+
+    async def _destroy(self) -> None:
+        await self.runner._terminate(self.sandbox)

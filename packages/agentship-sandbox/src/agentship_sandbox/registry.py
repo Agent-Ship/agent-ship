@@ -29,6 +29,11 @@ def build_runner(spec: SandboxSpec, *, agent: str = "agent") -> Runner:
             f"agent {agent!r} requires sandbox isolation {spec.isolation!r}, but runner "
             f"{spec.runner!r} as configured provides only {runner.isolation!r}"
         )
+    if spec.session and not runner.supports_sessions:
+        raise CapabilityError(
+            f"agent {agent!r} requires sandbox sessions, but runner {spec.runner!r} "
+            f"cannot keep an environment alive across calls"
+        )
     if spec.network == "none" and not runner.blocks_network:
         raise CapabilityError(
             f"sandbox runner {spec.runner!r} cannot cut network access — "

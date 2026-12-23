@@ -158,14 +158,20 @@ class SandboxSpec(BaseModel):
 
     runner: str = "docker"
     isolation: IsolationLevel = "gvisor"
-    tools: list[Literal["run_python", "run_shell"]] = Field(
-        default_factory=lambda: ["run_python"], min_length=1
+    tools: list[Literal["run_python", "run_shell", "write_file", "read_file", "list_files"]] = (
+        Field(default_factory=lambda: ["run_python"], min_length=1)
     )
     #: ``bridge`` lets code reach the network, so its calls count as writes.
     network: Literal["none", "bridge"] = "none"
     timeout_s: float = Field(default=30.0, gt=0, le=600)
     memory: str = "256m"
     max_output_bytes: int = Field(default=16_384, gt=0)
+    #: Persist one environment per conversation instead of a fresh one per call.
+    session: bool = False
+    #: Idle sessions are destroyed after this long; also the crash-safe backstop.
+    session_ttl_s: float = Field(default=1800.0, gt=0, le=86_400)
+    #: Per-file cap for file transfer in and out of a session.
+    max_file_bytes: int = Field(default=10_485_760, gt=0)
     #: Runner-specific settings (e.g. docker ``image``), validated by the runner itself.
     options: dict[str, Any] = Field(default_factory=dict)
 
@@ -175,6 +181,13 @@ class SandboxSpec(BaseModel):
         if not re.fullmatch(r"[0-9]+[bkmg]?", value.lower()):
             raise ValueError(f"sandbox memory {value!r} must look like 256m, 1g or 1048576")
         return value
+
+    @model_validator(mode="after")
+    def _file_tools_need_a_session(self) -> SandboxSpec:
+        file_tools = {"write_file", "read_file", "list_files"}
+        if file_tools & set(self.tools) and not self.session:
+            raise ValueError("file tools persist nothing without session: true")
+        return self
 
     @property
     def memory_bytes(self) -> int:
