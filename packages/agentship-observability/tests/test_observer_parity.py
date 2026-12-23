@@ -23,6 +23,15 @@ from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 
+
+def _wire(key: str) -> str:
+    """The wire key: custom keys are namespaced so Opik files them as metadata."""
+    passthrough = ("input.", "output.", "gen_ai.", "opik.")
+    if key in ("input", "output", "thread_id") or key.startswith(passthrough):
+        return key
+    return "opik.metadata." + key
+
+
 _USAGE = Usage(
     model="openai/gpt-4o-mini",
     provider="openai",
@@ -132,8 +141,10 @@ def test_start_span_model_attributes_match() -> None:
 
     for key in _MODEL_ATTR_KEYS:
         assert key in rec_model.attrs, f"RecordingObserver dropped {key}"
-        assert key in otel_model.attributes, f"OTelObserver dropped {key}"
-        assert list(_as_list(rec_model.attrs[key])) == list(_as_list(otel_model.attributes[key]))
+        assert _wire(key) in otel_model.attributes, f"OTelObserver dropped {key}"
+        assert list(_as_list(rec_model.attrs[key])) == list(
+            _as_list(otel_model.attributes[_wire(key)])
+        )
 
 
 def test_model_span_attributes_match() -> None:
@@ -150,9 +161,11 @@ def test_model_span_attributes_match() -> None:
 
     for key in _MODEL_ATTR_KEYS:
         assert key in rec_model.attrs, f"RecordingObserver dropped {key}"
-        assert key in otel_model.attributes, f"OTelObserver dropped {key}"
+        assert _wire(key) in otel_model.attributes, f"OTelObserver dropped {key}"
         # finish_reasons is a list on our node but an immutable tuple on the OTel span.
-        assert list(_as_list(rec_model.attrs[key])) == list(_as_list(otel_model.attributes[key]))
+        assert list(_as_list(rec_model.attrs[key])) == list(
+            _as_list(otel_model.attributes[_wire(key)])
+        )
 
 
 def _as_list(value: object) -> list:

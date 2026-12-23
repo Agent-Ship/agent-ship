@@ -32,6 +32,24 @@ _log = logging.getLogger("agentship.observability")
 #: OTel accepts only str/bool/int/float (and sequences of those) as attribute values.
 _SCALAR = (str, bool, int, float)
 
+#: Keys Opik already routes where we want them. Everything else MUST be namespaced under
+#: ``opik.metadata.``: Opik's OTLP mapper files any attribute it has no rule for into the span's
+#: INPUT (its backend source: ``defaultBucket = input``), so an unprefixed custom key like
+#: ``agentship.latency.ms`` lands in the Input panel and buries — or, with capture off, replaces
+#: — the real content. The ``opik.metadata.`` prefix round-trips: Opik strips it, so the key a
+#: reader sees in metadata is the one semconv names.
+_IO_PREFIXES = ("input.", "output.")
+_METADATA_PREFIXES = ("gen_ai.", "opik.")
+_IO_EXACT = frozenset({"input", "output", "thread_id"})
+
+
+def _route_key(key: str) -> str:
+    """Rewrite a custom attribute key so Opik files it under metadata, never input."""
+    if key in _IO_EXACT or key.startswith(_IO_PREFIXES + _METADATA_PREFIXES):
+        return key
+    return f"opik.metadata.{key}"
+
+
 #: Live root spans by trace id, process-wide: one agent run often spans several observer
 #: instances (a catalog agent's middleware observer vs. a wrapped specialist's own), but a
 #: ``thread_id`` stamped anywhere in the tree must reach the root — Opik reads Threads off
@@ -51,11 +69,11 @@ def _clean_attrs(attrs: Mapping[str, Any] | None) -> dict[str, Any]:
         if value is None:
             continue
         if isinstance(value, _SCALAR):
-            cleaned[key] = value
+            cleaned[_route_key(key)] = value
         elif isinstance(value, (list, tuple)) and all(isinstance(v, _SCALAR) for v in value):
-            cleaned[key] = list(value)
+            cleaned[_route_key(key)] = list(value)
         else:
-            cleaned[key] = str(value)
+            cleaned[_route_key(key)] = str(value)
     return cleaned
 
 
@@ -74,8 +92,8 @@ class _OTelSpan:
     def set_attribute(self, key: str, value: Any) -> None:
         """Set one attribute, coercing it to an OTel-safe value first."""
         cleaned = _clean_attrs({key: value})
-        if cleaned:
-            self._span.set_attribute(key, cleaned[key])
+        for routed, val in cleaned.items():
+            self._span.set_attribute(routed, val)
 
     def set_attributes(self, attrs: Mapping[str, Any]) -> None:
         """Set several attributes at once (each coerced, ``None`` dropped)."""
@@ -304,3 +322,18 @@ class OTelObserver(Observer):
         if ctx is None or not ctx.is_valid:
             return None
         return format(ctx.trace_id, "032x")
+
+    def stamp_trace_root(self, key: str, value: Any) -> None:
+        """Stamp one attribute on the trace's root span, wherever in the tree the caller is.
+
+        Exists for the conversation's bookends — what the user asked, what the agent answered.
+        Opik builds a thread's preview from the ROOT span's input/output, and the root here is
+        the service boundary (``http.request``/``ws.session``), which never sees the message.
+        """
+        ctx = trace.get_current_span().get_span_context()
+        if ctx is None or not ctx.is_valid:
+            return
+        root = _OPEN_ROOTS.get(ctx.trace_id)
+        if root is not None and root.is_recording():
+            for routed, val in _clean_attrs({key: value}).items():
+                root.set_attribute(routed, val)

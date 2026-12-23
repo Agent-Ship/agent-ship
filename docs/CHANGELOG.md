@@ -23,7 +23,22 @@ they were written before the project cut tagged releases.
 
 ## [Unreleased]
 
+### Fixed
+- **Opik trace readers see the conversation again, not plumbing.** Opik's OTLP ingest files any
+  attribute it has no rule for into the span's *input*, so every custom attribute (latency, cost,
+  session ids, voice timings) landed in Input panels and thread rows read as attribute dumps
+  instead of the conversation. Custom attributes are now exported namespaced so Opik files them
+  under metadata — Input shows prompts and replies (redacted, when content capture is on) and is
+  honestly empty when it is off. The boundary root span (`http.request`/`ws.session`) now carries
+  the user's message and the agent's reply, so Opik thread previews read as the conversation they
+  are.
+
 ### Added
+- **Voice recognition/synthesis cost now reaches Opik's cost columns.** ASR and TTS stage spans
+  stamp `gen_ai.usage.cost` (Opik's authoritative cost override) alongside the existing
+  `agentship.voice.*` estimates, so a voice call's non-LLM two-thirds shows in per-span and
+  per-trace cost instead of only in metadata. `opik.span_type: general` pins the stage type so
+  the cost stamp cannot mislabel an ASR/TTS span as an LLM call.
 - **Agents can now see images: upload a photo and ask about it (multimodal/VLM input).** Clients
   upload an image once (`POST /v1/assets`) and reference it in any turn (`assets` on
   `:invoke`/`:stream`); vision-capable models (gpt-4o, Claude, Gemini) receive the image and

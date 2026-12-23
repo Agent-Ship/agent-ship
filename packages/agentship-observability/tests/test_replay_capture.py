@@ -19,6 +19,14 @@ from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 
 
+def _wire(key: str) -> str:
+    """The wire key: custom keys are namespaced so Opik files them as metadata."""
+    passthrough = ("input.", "output.", "gen_ai.", "opik.")
+    if key in ("input", "output", "thread_id") or key.startswith(passthrough):
+        return key
+    return "opik.metadata." + key
+
+
 @dataclass
 class _Usage:
     prompt_tokens: int = 3
@@ -82,6 +90,6 @@ def test_content_captured_when_observer_allows_it() -> None:
                 _kwargs(), _Response(), datetime(2026, 1, 1), datetime(2026, 1, 1)
             )
     model = next(s for s in exporter.get_finished_spans() if s.name == "model")
-    assert model.attributes[semconv.AS_REPLAY_REQUEST_HASH]
+    assert model.attributes[_wire(semconv.AS_REPLAY_REQUEST_HASH)]
     assert "my secret" in model.attributes[semconv.GEN_AI_INPUT_MESSAGES]
     assert "the answer" in model.attributes[semconv.GEN_AI_OUTPUT_MESSAGES]

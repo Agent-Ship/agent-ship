@@ -17,6 +17,14 @@ from opentelemetry.trace import SpanKind as OTelSpanKind
 from opentelemetry.trace import StatusCode
 
 
+def _wire(key: str) -> str:
+    """The wire key: custom keys are namespaced so Opik files them as metadata."""
+    passthrough = ("input.", "output.", "gen_ai.", "opik.")
+    if key in ("input", "output", "thread_id") or key.startswith(passthrough):
+        return key
+    return "opik.metadata." + key
+
+
 @pytest.fixture
 def recorded() -> tuple[OTelObserver, InMemorySpanExporter]:
     """An ``OTelObserver`` wired to an in-memory exporter, plus the exporter to read spans back."""
@@ -38,8 +46,8 @@ def test_span_opens_closes_and_sets_attributes(recorded) -> None:
         span.set_attribute(semconv.AS_STATUS, "ok")
     spans = _by_name(exporter)
     assert "agent" in spans
-    assert spans["agent"].attributes[semconv.AS_AGENT_NAME] == "support"
-    assert spans["agent"].attributes[semconv.AS_STATUS] == "ok"
+    assert spans["agent"].attributes[_wire(semconv.AS_AGENT_NAME)] == "support"
+    assert spans["agent"].attributes[_wire(semconv.AS_STATUS)] == "ok"
     assert spans["agent"].status.status_code is not StatusCode.ERROR
 
 
@@ -97,8 +105,8 @@ def test_on_model_stamps_usage_onto_the_model_span(recorded) -> None:
             )
     model = _by_name(exporter)["model"]
     assert model.attributes[semconv.GEN_AI_USAGE_INPUT_TOKENS] == 10
-    assert model.attributes[semconv.OI_TOKEN_COUNT_TOTAL] == 15
-    assert model.attributes[semconv.AS_COST_USD] == pytest.approx(0.0002)
+    assert model.attributes[_wire(semconv.OI_TOKEN_COUNT_TOTAL)] == 15
+    assert model.attributes[_wire(semconv.AS_COST_USD)] == pytest.approx(0.0002)
     assert model.attributes[semconv.GEN_AI_SYSTEM] == "openai"
     assert model.attributes[semconv.GEN_AI_RESPONSE_MODEL] == "gpt-4o-mini-2024-07-18"
     assert list(model.attributes[semconv.GEN_AI_RESPONSE_FINISH_REASONS]) == ["stop"]
@@ -139,6 +147,6 @@ def test_none_attributes_are_dropped_not_rejected(recorded) -> None:
     with obs.span("agent", SpanKind.AGENT, {"present": "x", "absent": None}) as span:
         span.set_attribute("also_absent", None)
     attrs = _by_name(exporter)["agent"].attributes or {}
-    assert attrs["present"] == "x"
-    assert "absent" not in attrs
-    assert "also_absent" not in attrs
+    assert attrs["opik.metadata.present"] == "x"
+    assert "opik.metadata.absent" not in attrs
+    assert "opik.metadata.also_absent" not in attrs

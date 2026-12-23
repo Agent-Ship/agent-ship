@@ -235,7 +235,10 @@ class RunnableAgent:
                 # bypasses it while the model spans honour it.
                 capture = getattr(observer, "capture_content", False)
                 if capture:
-                    root.set_attribute(semconv.OI_INPUT_VALUE, redact_pii(ctx.input_text))
+                    redacted_input = redact_pii(ctx.input_text)
+                    root.set_attribute(semconv.OI_INPUT_VALUE, redacted_input)
+                    if not nested:
+                        _stamp_trace_root(observer, semconv.OI_INPUT_VALUE, redacted_input)
                 try:
                     for mw in pipeline:
                         await mw.on_request(ctx)
@@ -271,7 +274,10 @@ class RunnableAgent:
                 root.set_attribute(semconv.AS_STATUS, "ok")
                 # And what it finally answered, so the top row shows the whole turn.
                 if capture and result.output is not None:
-                    root.set_attribute(semconv.OI_OUTPUT_VALUE, redact_pii(str(result.output)))
+                    redacted_output = redact_pii(str(result.output))
+                    root.set_attribute(semconv.OI_OUTPUT_VALUE, redacted_output)
+                    if not nested:
+                        _stamp_trace_root(observer, semconv.OI_OUTPUT_VALUE, redacted_output)
                 return result
         finally:
             # ``run``'s set/reset share a frame, so reset is valid here; guard it
@@ -399,8 +405,12 @@ class RunnableAgent:
             ) as root:
                 ctx.trace_id = self.observer.current_trace_id()
                 capture = getattr(self.observer, "capture_content", False)
+                stream_nested = previous_observer is not None
                 if capture:
-                    root.set_attribute(semconv.OI_INPUT_VALUE, redact_pii(ctx.input_text))
+                    redacted_input = redact_pii(ctx.input_text)
+                    root.set_attribute(semconv.OI_INPUT_VALUE, redacted_input)
+                    if not stream_nested:
+                        _stamp_trace_root(self.observer, semconv.OI_INPUT_VALUE, redacted_input)
                 output_parts: list[str] = []
                 try:
                     for mw in self.middlewares:
@@ -431,7 +441,10 @@ class RunnableAgent:
                     raise
                 root.set_attribute(semconv.AS_STATUS, "ok")
                 if capture and output_parts:
-                    root.set_attribute(semconv.OI_OUTPUT_VALUE, redact_pii("".join(output_parts)))
+                    redacted_output = redact_pii("".join(output_parts))
+                    root.set_attribute(semconv.OI_OUTPUT_VALUE, redacted_output)
+                    if not stream_nested:
+                        _stamp_trace_root(self.observer, semconv.OI_OUTPUT_VALUE, redacted_output)
         finally:
             current_run.set(previous)  # put the caller's previous run back; never raises
             current_observer.set(previous_observer)
@@ -469,6 +482,23 @@ class RunnableAgent:
             "", caller=_caller_for(caller, user_id), session_id=session_id, mode=RunMode.INVOKE
         )
         return await amend(self.compiled, ctx, text)
+
+
+def _stamp_trace_root(observer: Any, key: str, value: str) -> None:
+    """Copy a root-span capture onto the trace's boundary root, when the observer supports it.
+
+    Opik builds a thread's preview from the trace root's input/output, and the root is the
+    service boundary span — without this the preview shows request metadata instead of the
+    conversation. Only the outermost run stamps (a sub-agent's input is the dispatching tool's
+    arguments, not the user's message).
+    """
+    stamp = getattr(observer, "stamp_trace_root", None)
+    if stamp is None:
+        return
+    try:
+        stamp(key, value)
+    except Exception:  # noqa: BLE001 - observability never breaks the run
+        pass
 
 
 def _resolve_code_spec(spec: AgentSpec) -> tuple[AgentSpec, Any]:

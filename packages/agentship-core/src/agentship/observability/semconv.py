@@ -137,6 +137,12 @@ GEN_AI_REQUEST_TEMPERATURE = "gen_ai.request.temperature"
 GEN_AI_REQUEST_MAX_TOKENS = "gen_ai.request.max_tokens"
 GEN_AI_USAGE_INPUT_TOKENS = "gen_ai.usage.input_tokens"
 GEN_AI_USAGE_OUTPUT_TOKENS = "gen_ai.usage.output_tokens"
+#: Authoritative estimated cost override understood by Opik's OTLP mapper.
+GEN_AI_USAGE_COST = "gen_ai.usage.cost"
+#: Explicit Opik span type. The cost attribute above types its span ``llm`` unconditionally,
+#: and Opik's mapper lets this key win over any inferred type — non-LLM stages (ASR/TTS)
+#: pin ``general`` with it so a cost stamp never mislabels the stage.
+OPIK_SPAN_TYPE = "opik.span_type"
 #: Of the output tokens, how many the model spent thinking. A subset of the output count,
 #: NOT an addition to it — providers bill reasoning as output, and adding it again would
 #: double-count the spend. Recorded whether or not content capture is on: it is a number,

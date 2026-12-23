@@ -102,6 +102,14 @@ def _decoded_spans(bodies: list[bytes]) -> list:
     return spans
 
 
+def _wire(key: str) -> str:
+    """The wire key: custom keys are namespaced so Opik files them as metadata."""
+    passthrough = ("input.", "output.", "gen_ai.", "opik.")
+    if key in ("input", "output", "thread_id") or key.startswith(passthrough):
+        return key
+    return "opik.metadata." + key
+
+
 def _attr(span, key: str):
     """Pull one attribute's scalar value off a protobuf span, or None if absent."""
     for kv in span.attributes:
@@ -172,7 +180,8 @@ async def test_full_trace_serializes_over_otlp_http(otlp_collector, monkeypatch)
     first = model_spans[0]
     assert _attr(first, semconv.GEN_AI_USAGE_INPUT_TOKENS) == 5
     assert _attr(first, semconv.GEN_AI_USAGE_OUTPUT_TOKENS) == 2
-    assert _attr(first, semconv.AS_COST_USD) > 0, "LiteLLM should price the model on the wire"
+    cost = _attr(first, _wire(semconv.AS_COST_USD))
+    assert cost > 0, "LiteLLM should price the model on the wire"
     assert _attr(first, semconv.GEN_AI_REQUEST_MODEL) == "openai/gpt-4o-mini"
 
     # Nesting survives serialization: every non-root span carries a parent, and exactly one root.
