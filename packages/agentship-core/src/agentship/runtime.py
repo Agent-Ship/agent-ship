@@ -248,6 +248,13 @@ class RunnableAgent:
                         # A text-only turn calls the engine exactly as before — engines that
                         # predate parts never see the keyword, so nothing breaks downstream.
                         result = await self.engine.run(self.compiled, ctx.input_text, ctx)
+                    updates: dict[str, Any] = {}
+                    if ctx.a2ui_messages and not result.a2ui:
+                        updates["a2ui"] = list(ctx.a2ui_messages)
+                    if ctx.mcp_apps and not result.mcp_apps:
+                        updates["mcp_apps"] = list(ctx.mcp_apps)
+                    if updates:
+                        result = result.model_copy(update=updates)
                     for mw in reversed(pipeline):
                         result = await mw.on_response(ctx, result)
                 except (asyncio.CancelledError, GeneratorExit):

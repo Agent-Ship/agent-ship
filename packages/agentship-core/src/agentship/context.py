@@ -16,7 +16,7 @@ has to plumb a tenant. Tenancy is opt-in hardening, never a baseline tax.
 from __future__ import annotations
 
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any
 
@@ -103,6 +103,10 @@ class RunContext:
     #: turn from the same store as its checkpoints. ``None`` outside an engine turn, where a tool
     #: falls back to the in-memory ledger. Typed ``Any`` so this module imports nothing above it.
     idempotency: Any = None
+    #: Out-of-band A2UI 1.0 wire messages emitted during this turn via ``emit_a2ui``.
+    a2ui_messages: list[dict[str, Any]] = field(default_factory=list)
+    #: Out-of-band MCP Apps ``ui://`` resources emitted during this turn via ``emit_mcp_app``.
+    mcp_apps: list[dict[str, Any]] = field(default_factory=list)
 
     @property
     def user_id(self) -> str:

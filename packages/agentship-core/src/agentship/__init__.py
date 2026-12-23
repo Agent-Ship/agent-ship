@@ -7,6 +7,7 @@ the identity backbone, the runtime, and the error taxonomy.
 
 from __future__ import annotations
 
+from .a2ui import A2UIMessage, emit_a2ui
 from .context import Caller, RunContext, RunMode, get_run_context
 from .engines.base import Engine, EngineCapabilities, Event, Result, ResumeToken
 from .errors import (
@@ -15,6 +16,7 @@ from .errors import (
     EngineNotFoundError,
     SpecError,
 )
+from .mcp_apps import MCPAppResource, emit_mcp_app
 from .media.assets import AssetRef, AssetSink
 from .memory import MEMORY_STORES, resolve_memory_store
 from .middleware import Middleware
@@ -39,6 +41,10 @@ from .spec import (
 
 __all__ = [
     "AgentSpec",
+    "A2UIMessage",
+    "MCPAppResource",
+    "emit_a2ui",
+    "emit_mcp_app",
     "LongTermMemorySpec",
     "MemberSpec",
     "MemorySpec",

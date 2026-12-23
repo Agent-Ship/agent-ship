@@ -434,4 +434,71 @@ env -u OPENAI_API_KEY python -m pytest \
   packages/agentship-cli/tests/test_cli_observability.py::test_committed_example_runs_traced_and_keyless -q
 ```
 
+## `generative-ui.yaml` — declarative UI alongside prose (A2UI 1.0 & MCP Apps)
+
+Set `a2ui: true` on an agent spec and the LangGraph engine binds the built-in `emit_a2ui` tool so
+the model emits validated A2UI 1.0 envelopes out-of-band on `Result.a2ui`, SSE `a2ui` frames,
+WebSocket `a2ui` frames, and A2A `DataPart` items — while keeping the text reply free of raw JSON.
+When an MCP server attached to an agent advertises `_meta.ui.resourceUri` (`ui://`), AgentShip
+fetches and streams that HTML view on `mcp_apps` / `mcp_app` frames too.
+
+```yaml
+name: generative-ui
+engine: langgraph
+model: openai/gpt-4o-mini
+a2ui: true
+streaming: true
+prompt: |
+  You are a helpful assistant that can present interactive cards and forms using
+  the emit_a2ui tool. Keep your prose reply short, friendly, and free of raw JSON.
+```
+
+```bash
+export OPENAI_API_KEY=sk-...
+agentship serve --agents-dir examples --port 8000
+# Open http://127.0.0.1:8000/studio, select "generative-ui", and ask for an interactive form or card.
+```
+
+**Test it (no key):**
+
+```bash
+env -u OPENAI_API_KEY python -m pytest \
+  packages/agentship-langgraph/tests/test_a2ui_engine.py::test_generative_ui_example_runs_offline -q
+```
+
+## `generative-ui-mcp.yaml` — MCP Apps `ui://` views from a real MCP server
+
+`examples/mcp/vitals_server.py` is a runnable MCP server (stdio, official `mcp` SDK) whose
+`heart_rate_summary` tool advertises `_meta.ui.resourceUri` pointing at a `ui://vitals/heart-rate-summary`
+resource serving `text/html;profile=mcp-app`. After the tool runs, AgentShip fetches that HTML
+view out-of-band and Studio renders it in a sandboxed iframe — the MCP server owns the view,
+the agent never pastes HTML into its reply.
+
+```yaml
+name: generative-ui-mcp
+engine: langgraph
+model: openai/gpt-4o-mini
+a2ui: true
+streaming: true
+mcp:
+  vitals:
+    transport: stdio
+    command: python3
+    args: [examples/mcp/vitals_server.py]
+```
+
+```bash
+export OPENAI_API_KEY=sk-...
+agentship serve --agents-dir examples --port 8000
+# Open http://127.0.0.1:8000/studio, select "generative-ui-mcp", and ask "how is my heart rate?"
+```
+
+**Test it (no key):**
+
+```bash
+# real stdio MCP server subprocess, offline against a fake model
+env -u OPENAI_API_KEY python -m pytest \
+  packages/agentship-langgraph/tests/test_mcp_apps_engine.py -q
+```
+
 Each later phase adds a runnable example here for the capability it ships.

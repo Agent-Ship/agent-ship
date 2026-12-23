@@ -115,12 +115,21 @@ class _A2AModel(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
 
+class AgentExtension(_A2AModel):
+    """One protocol extension advertised under ``capabilities.extensions`` (A2A v0.3)."""
+
+    uri: str
+    description: str | None = None
+    required: bool = False
+
+
 class AgentCapabilities(_A2AModel):
     """The ``capabilities`` block of an Agent Card — honest flags, generated from the engine."""
 
     streaming: bool = False
     push_notifications: bool = Field(default=False, alias="pushNotifications")
     state_transition_history: bool = Field(default=False, alias="stateTransitionHistory")
+    extensions: list[AgentExtension] = Field(default_factory=list)
 
 
 class AgentSkill(_A2AModel):
@@ -205,17 +214,25 @@ class AgentCard(_A2AModel):
 
 
 class TextPart(_A2AModel):
-    """A text ``Part`` of an A2A ``Message`` (the only part kind we speak today)."""
+    """A text ``Part`` of an A2A ``Message``."""
 
     kind: Literal["text"] = "text"
     text: str
+
+
+class DataPart(_A2AModel):
+    """A structured JSON ``Part`` of an A2A ``Message`` (used for A2UI 1.0 payloads)."""
+
+    kind: Literal["data"] = "data"
+    data: dict[str, Any]
+    metadata: dict[str, Any] | None = None
 
 
 class Message(_A2AModel):
     """An A2A ``Message``: a role plus an ordered list of parts (§C3 mapping)."""
 
     role: Literal["user", "agent"] = "user"
-    parts: list[TextPart] = Field(default_factory=list)
+    parts: list[TextPart | DataPart] = Field(default_factory=list)
     # The A2A spec requires every Message to carry a stable id; generate one so our outbound
     # messages are spec-conformant (verified by the schema drift guard in test_a2a_conformance).
     message_id: str = Field(default_factory=lambda: uuid4().hex, alias="messageId")
@@ -230,9 +247,21 @@ class Message(_A2AModel):
         """Build a single-text-part ``agent`` message (a specialist's reply)."""
         return cls(role="agent", parts=[TextPart(text=text)])
 
+    @classmethod
+    def agent_with_a2ui(cls, text: str, a2ui: list[dict[str, Any]]) -> Message:
+        """Build an ``agent`` message with prose text and A2UI 1.0 ``DataPart`` envelopes."""
+        from ..a2ui import A2UI_MIME_TYPE
+
+        parts: list[TextPart | DataPart] = []
+        if text or not a2ui:
+            parts.append(TextPart(text=text))
+        for msg in a2ui:
+            parts.append(DataPart(data=msg, metadata={"mimeType": A2UI_MIME_TYPE}))
+        return cls(role="agent", parts=parts)
+
     def text(self) -> str:
         """Concatenate every text part into one string (what an engine's ``run`` consumes)."""
-        return "".join(part.text for part in self.parts)
+        return "".join(part.text for part in self.parts if isinstance(part, TextPart))
 
 
 class JsonRpcError(_A2AModel):

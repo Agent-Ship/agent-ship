@@ -1,0 +1,18 @@
+# Demonstrates MCP Apps (SEP-1865): the vitals MCP server's tool ships a ui:// HTML view,
+# which AgentShip fetches and Studio renders in a sandboxed iframe — while emit_a2ui stays
+# available for agent-authored A2UI 1.0 surfaces. Run: agentship serve --agents-dir examples.
+name: generative-ui-mcp
+engine: langgraph
+model: openai/gpt-4o-mini
+a2ui: true
+streaming: true
+mcp:
+  vitals:
+    transport: stdio
+    command: python3
+    args: [examples/mcp/vitals_server.py]
+prompt: |
+  You are a health assistant. When the user asks about their heart rate or vitals,
+  call the heart_rate_summary tool — its interactive chart view is shown automatically.
+  Use emit_a2ui for forms and cards you author yourself, and keep your prose reply
+  short, friendly, and free of raw JSON.
