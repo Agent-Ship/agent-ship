@@ -16,6 +16,7 @@ from agentship_service.middleware import (
     ProblemFallbackMiddleware,
     RateLimitMiddleware,
     SecurityHeadersMiddleware,
+    TracingMiddleware,
 )
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -116,6 +117,7 @@ def test_middleware_order_is_cors_then_headers_then_fallback_then_ratelimit_then
     classes = [m.cls for m in app.user_middleware]
     assert classes == [
         CORSMiddleware,
+        TracingMiddleware,
         SecurityHeadersMiddleware,
         ProblemFallbackMiddleware,
         RateLimitMiddleware,
@@ -128,6 +130,7 @@ def test_cors_absent_when_no_origins() -> None:
     app = create_app(auth=_auth())
     classes = [m.cls for m in app.user_middleware]
     assert classes == [
+        TracingMiddleware,
         SecurityHeadersMiddleware,
         ProblemFallbackMiddleware,
         RateLimitMiddleware,

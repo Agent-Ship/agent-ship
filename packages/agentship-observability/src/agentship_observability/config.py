@@ -10,6 +10,7 @@ needs a collector to point at.
 
 from __future__ import annotations
 
+import os
 from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator
@@ -42,6 +43,9 @@ class ObservabilityConfig(BaseModel):
     sample_ratio: float = 1.0
     #: Allow a SaaS exporter (LangSmith) to receive content-bearing spans. Off in the PHI profile.
     allow_saas_exporter: bool = False
+    #: How captured media reaches the trace: ``none`` (default), ``reference`` (store + reference
+    #: attributes), or ``attachment`` (also uploaded to the backend where supported).
+    capture_media: Literal["none", "reference", "attachment"] = "none"
 
     @field_validator("sample_ratio")
     @classmethod
@@ -53,5 +57,21 @@ class ObservabilityConfig(BaseModel):
 
     @property
     def uses_saas_exporter(self) -> bool:
-        """Whether any configured exporter ships spans to a SaaS backend (currently LangSmith)."""
-        return "langsmith" in self.exporters
+        """Whether any configured exporter ships spans off-box.
+
+        LangSmith always is. Opik is too when its OTLP endpoint is hosted rather than local —
+        a self-hosted Opik on ``localhost`` is the deployment's own metal, but Comet's cloud
+        (or anyone else's hosted Opik) is the same egress class as LangSmith, and PHI policy
+        must not hinge on which exporter name happens to carry it.
+        """
+        if "langsmith" in self.exporters:
+            return True
+        if "opik" in self.exporters:
+            endpoint = (
+                os.getenv("OPIK_OTEL_ENDPOINT") or os.getenv("OPIK_URL_OVERRIDE") or ""
+            ).lower()
+            if endpoint and not any(
+                host in endpoint for host in ("localhost", "127.0.0.1", "::1", "0.0.0.0")
+            ):
+                return True
+        return False

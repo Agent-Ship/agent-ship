@@ -19,7 +19,8 @@ Adapters live in :mod:`agentship_voice.adapters` and each needs its own extra in
 
 from agentship.spec import VoiceSpec
 
+from .session import voice_session
 from .trace import LatencyTrace
 from .turn import VoiceTurn
 
-__all__ = ["LatencyTrace", "VoiceSpec", "VoiceTurn"]
+__all__ = ["LatencyTrace", "VoiceSpec", "VoiceTurn", "voice_session"]

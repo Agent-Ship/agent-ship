@@ -25,8 +25,11 @@ import re
 import time
 
 from agentship.errors import CapabilityError
+from agentship.observability import SpanKind, media_attributes, semconv, store_media
 from agentship.spec import VoiceSpec
 
+from ..audio_capture import TurnAudioBuffer
+from ..costs import stt_cost_usd, tts_cost_usd
 from ..turn import VoiceTurn
 from .base import VoiceAdapter
 
@@ -75,6 +78,64 @@ def _fallback_text(turn: VoiceTurn) -> str:
     return getattr(config, "fallback_text", None) or "Sorry — something went wrong on my end."
 
 
+def _observer_of(turn: VoiceTurn):
+    """The agent's observer, or ``None`` — every stage span degrades to nothing without it."""
+    return getattr(turn.agent, "observer", None)
+
+
+def _stage_span(turn: VoiceTurn, name: str, attrs: dict):
+    """Open a voice-stage span parented to the session (or the turn) when tracing is on.
+
+    Parented explicitly rather than ambiently: Pipecat runs each processor in its own task, so
+    the session span's contextvar activation does not reach here — the one mechanism that
+    crosses the task boundary is the handle itself, carried on the turn.
+    """
+    observer = _observer_of(turn)
+    if observer is None:
+        return None
+    parent = getattr(turn, "session_span", None)
+    try:
+        return observer.start_span(name, SpanKind.INTERNAL, attrs, parent=parent)
+    except Exception:  # noqa: BLE001 - fail-open, §4.7
+        return None
+
+
+async def _capture_turn_media(turn: VoiceTurn, clock: _TurnClock) -> dict:
+    """Store this turn's audio and return the span attributes for its media references.
+
+    Runs at end-of-turn, when both buffers are final. Gated on the observer's ``capture_media``
+    mode — at ``none`` (the default) not even the sizing attributes are stamped, because the
+    deployment has said media is not observability data at all. Storage failures cost the
+    reference, never the span: media is the first thing to sacrifice and the last thing that
+    should break a trace.
+    """
+    observer = _observer_of(turn)
+    mode = getattr(observer, "capture_media", "none")
+    if mode == "none" or observer is None:
+        return {}
+    session = turn.session_id or "voice"
+    attrs: dict = {}
+    for role, buffer, kind in (
+        ("in", clock.audio_in, "audio"),
+        ("out", clock.audio_out, "audio"),
+    ):
+        wav = buffer.to_wav()
+        if not wav:
+            continue
+        name = f"{session}/{role}-{int(time.time() * 1000)}.wav"
+        ref = await store_media(
+            wav,
+            "audio/wav",
+            kind=kind,
+            name=name,
+            duration_ms=buffer.duration_ms,
+        )
+        if ref is not None:
+            attrs.update(media_attributes(role, ref))
+
+    return attrs
+
+
 class _TurnClock:
     """When each stage of the current turn happened, shared by the two processors.
 
@@ -91,6 +152,14 @@ class _TurnClock:
         self.silence_at: float | None = None
         #: When the first reply text was handed to TTS, which is where synthesis begins.
         self.first_text_at: float | None = None
+        #: When the human STARTED talking — the open of the utterance, for VAD/ASR staging.
+        self.speech_started_at: float | None = None
+        #: PCM of what the microphone heard this turn; reset at each utterance's start.
+        self.audio_in = TurnAudioBuffer()
+        #: PCM of what TTS produced this turn; reset with it.
+        self.audio_out = TurnAudioBuffer()
+        #: The open ``voice.tts`` span, opened pre-TTS and closed post-TTS — hence shared.
+        self.tts_span = None
 
     def begin(self) -> None:
         """Mark the human as having stopped speaking, starting a fresh turn."""
@@ -109,14 +178,17 @@ def _build_processors(turn: VoiceTurn, clock: _TurnClock):
         BotStartedSpeakingFrame,
         BotStoppedSpeakingFrame,
         Frame,
+        InputAudioRawFrame,
         InterimTranscriptionFrame,
         InterruptionFrame,
         LLMContextFrame,
         LLMFullResponseEndFrame,
         LLMFullResponseStartFrame,
+        OutputAudioRawFrame,
         OutputTransportMessageFrame,
         TextFrame,
         TranscriptionFrame,
+        TTSAudioRawFrame,
         TTSTextFrame,
         VADUserStartedSpeakingFrame,
         VADUserStoppedSpeakingFrame,
@@ -139,7 +211,24 @@ def _build_processors(turn: VoiceTurn, clock: _TurnClock):
             """Answer a finalised transcript; abandon the reply when the human cuts in."""
             await super().process_frame(frame, direction)
 
-            if isinstance(frame, VADUserStartedSpeakingFrame):
+            if isinstance(frame, InputAudioRawFrame):
+                # Raw microphone audio rides the pipeline downstream; buffered per turn so the
+                # turn's trace can reference what the human actually sounded like. Cheap when
+                # capture is off — a few appends — and never leaves the process in that case.
+                clock.audio_in.add(
+                    frame.audio,
+                    sample_rate=getattr(frame, "sample_rate", None),
+                    num_channels=getattr(frame, "num_channels", None),
+                )
+            elif isinstance(frame, VADUserStartedSpeakingFrame):
+                clock.speech_started_at = time.monotonic()
+                clock.audio_in.reset()
+                clock.audio_out.reset()
+                self._vad_span = _stage_span(
+                    self._turn,
+                    semconv.SPAN_VOICE_VAD,
+                    {semconv.AS_VOICE_FRAMEWORK: "pipecat"},
+                )
                 await self._tell("listening")
             elif isinstance(frame, VADUserStoppedSpeakingFrame):
                 # The turn's clock starts at SILENCE, not at the transcript. Everything after
@@ -147,6 +236,16 @@ def _build_processors(turn: VoiceTurn, clock: _TurnClock):
                 # sitting there waiting, and a budget measured from any later point would
                 # exclude the stage most likely to have blown it.
                 clock.begin()
+                vad_span = getattr(self, "_vad_span", None)
+                if vad_span is not None and clock.speech_started_at is not None:
+                    vad_span.set_attribute(
+                        semconv.AS_VOICE_STT_AUDIO_MS,
+                        (time.monotonic() - clock.speech_started_at) * 1000,
+                    )
+                    vad_span.end()
+                self._vad_span = None
+                # Recognition starts here: the utterance is complete and STT is finishing it.
+                self._asr_span = _stage_span(self._turn, semconv.SPAN_VOICE_ASR, {})
                 await self._tell("thinking")
 
             if isinstance(frame, InterruptionFrame):
@@ -180,6 +279,24 @@ def _build_processors(turn: VoiceTurn, clock: _TurnClock):
                     if clock.silence_at is not None
                     else None
                 )
+                asr_span = getattr(self, "_asr_span", None)
+                if asr_span is not None:
+                    audio_ms = clock.audio_in.duration_ms
+                    asr_span.set_attributes(
+                        {
+                            semconv.AS_VOICE_ASR_MS: asr_ms,
+                            semconv.AS_VOICE_STT_AUDIO_MS: audio_ms,
+                            semconv.AS_VOICE_STT_COST_USD: stt_cost_usd(
+                                getattr(self._turn._config, "stt", None), audio_ms
+                            ),
+                            semconv.GEN_AI_USAGE_COST: stt_cost_usd(
+                                getattr(self._turn._config, "stt", None), audio_ms
+                            ),
+                            semconv.OPIK_SPAN_TYPE: "general",
+                        }
+                    )
+                    asr_span.end()
+                self._asr_span = None
                 await self._interrupt()
                 self._reply = self.create_task(self._answer(said, asr_ms))
                 return
@@ -232,6 +349,7 @@ def _build_processors(turn: VoiceTurn, clock: _TurnClock):
                         # Synthesis starts when TTS is first given something to say, so this is
                         # where the TTS stage's clock starts — not when the reply finished.
                         clock.first_text_at = time.monotonic()
+                        clock.tts_span = _stage_span(self._turn, semconv.SPAN_VOICE_TTS, {})
                     await self.push_frame(TextFrame(chunk))
             except asyncio.CancelledError:
                 raise
@@ -288,6 +406,14 @@ def _build_processors(turn: VoiceTurn, clock: _TurnClock):
             #
             # `_answering` records what we actually need to know -- whether a reply was still
             # owed -- independently of who cancelled the task or when.
+            for attr in ("_vad_span", "_asr_span"):
+                dangling = getattr(self, attr, None)
+                if dangling is not None:
+                    try:
+                        dangling.end()
+                    except Exception:  # noqa: BLE001
+                        pass
+                    setattr(self, attr, None)
             if not self._answering:
                 self._reply = None
                 return
@@ -297,6 +423,15 @@ def _build_processors(turn: VoiceTurn, clock: _TurnClock):
             self._reply = None
             # After the cancel, so `spoken` holds everything the witness confirmed before the
             # audio stopped — that is the clip point, and it is only final once TTS has stopped.
+            tts_span = clock.tts_span
+            if tts_span is not None:
+                tts_span.set_attribute(semconv.AS_VOICE_CANCELLED, True)
+                tts_span.end()
+                clock.tts_span = None
+            media_attrs = await _capture_turn_media(self._turn, clock)
+            handle = getattr(self._turn, "_span_handle", None)
+            if handle is not None and media_attrs:
+                handle.set_attributes({k: v for k, v in media_attrs.items() if v is not None})
             await self._turn.interrupted()
 
     class SpokenWitness(FrameProcessor):
@@ -336,7 +471,36 @@ def _build_processors(turn: VoiceTurn, clock: _TurnClock):
                 if clock.silence_at is not None:
                     self._turn.trace.total_ms = (now - clock.silence_at) * 1000
                 await self._tell("speaking")
+            elif isinstance(frame, TTSAudioRawFrame | OutputAudioRawFrame):
+                clock.audio_out.add(
+                    frame.audio,
+                    sample_rate=getattr(frame, "sample_rate", None),
+                    num_channels=getattr(frame, "num_channels", None),
+                )
             elif isinstance(frame, BotStoppedSpeakingFrame):
+                # End of speech is the end of the TURN: everything the trace exists to carry —
+                # full timings, the spoken text, the audio references — only exists now.
+                tts_span = clock.tts_span
+                if tts_span is not None:
+                    chars = len("".join(self._turn.spoken)) or len("".join(self._turn.generated))
+                    tts_span.set_attributes(
+                        {
+                            semconv.AS_VOICE_TTS_MS: self._turn.trace.tts_ms,
+                            semconv.AS_VOICE_TTS_AUDIO_MS: clock.audio_out.duration_ms,
+                            semconv.AS_VOICE_TTS_CHARS: chars,
+                            semconv.AS_VOICE_TTS_COST_USD: tts_cost_usd(
+                                getattr(self._turn._config, "tts", None), chars
+                            ),
+                            semconv.GEN_AI_USAGE_COST: tts_cost_usd(
+                                getattr(self._turn._config, "tts", None), chars
+                            ),
+                            semconv.OPIK_SPAN_TYPE: "general",
+                        }
+                    )
+                    tts_span.end()
+                    clock.tts_span = None
+                media_attrs = await _capture_turn_media(self._turn, clock)
+                self._turn.finish(extra_attrs=media_attrs)
                 await self._tell("idle")
             # TranscriptionFrame and InterimTranscriptionFrame are BOTH TextFrames, so a
             # streaming recogniser's partials sail straight into this check and get recorded
@@ -390,6 +554,7 @@ class PipecatAdapter(VoiceAdapter):
         """
         # One clock per hosted turn, shared by both processors: they observe opposite ends of
         # the same stopwatch, and a turn's timings are only complete when both have reported.
+        turn._span_retained = True
         agent_node, witness = _build_processors(turn, _TurnClock())
         return agent_node(), witness()
 
@@ -435,9 +600,12 @@ class PipecatAdapter(VoiceAdapter):
             config.allow_interruptions,
             config.latency_budget_ms,
         )
+        from ..session import voice_session
+
         runner = WorkerRunner(handle_sigint=False)
         await runner.add_workers(PipelineWorker(pipeline))
-        await runner.run()
+        with voice_session(turn):
+            await runner.run()
 
 
 def _build_transport(config: VoiceSpec, vad):

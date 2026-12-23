@@ -54,6 +54,26 @@ The auth provider is chosen with `--auth` (`api_key | forwarded | jwt |
 composite`). In production you run behind agentgateway with `--auth forwarded`,
 which reads the tenant/user/scopes the gateway verified and forwarded.
 
+### Multimodal input: images
+
+Agents whose model is vision-capable (gpt-4o, Claude, Gemini) can be shown images.
+Upload once, reference in any turn — bytes never enter history or checkpoints, only
+a tenant-namespaced `asset://` reference does:
+
+```bash
+# 1. Upload raw image bytes -> a small asset reference:
+curl -X POST http://127.0.0.1:8000/v1/assets -H "Authorization: Bearer dev-secret"   -H "Content-Type: image/png" --data-binary @photo.png
+# -> {"asset_id": "acme/<sha256>", "mime": "image/png", ...}
+
+# 2. Attach it to a turn:
+curl -X POST http://127.0.0.1:8000/v1/agents/assistant:invoke   -H "Authorization: Bearer dev-secret" -H "Content-Type: application/json"   -d '{"input": "what is in this image?", "assets": ["acme/<sha256>"]}'
+```
+
+The asset store is deployment-configured (`AGENTSHIP_ASSETS_SINK` = `memory` or
+`local`; Azure Blob/S3 implement the same `AssetSink` port). Serving is
+tenant-checked — a cross-tenant reference answers `404` exactly like a missing
+asset. A text-only model given an image fails fast, naming the model.
+
 ## One runnable example
 
 `examples/frontend/backend_caller.py` is a server-to-server caller: it holds the

@@ -36,6 +36,7 @@ PACKAGES = ROOT / "packages"
 SIBLINGS = (
     "agentship-sdk",
     "agentship-core",
+    "agentship-memory",
     "agentship-langgraph",
     "agentship-service",
     "agentship-observability",

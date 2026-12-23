@@ -74,7 +74,9 @@ def test_single_template_dispatches_to_the_react_prebuilt(fake_model, monkeypatc
         )
     )
     assert calls["prompt"] == "be terse"
-    assert calls["model"] is fake_model
+    # The engine wraps the resolved model in the vision asset-resolving boundary; identity
+    # holds through the wrapper's inner model.
+    assert getattr(calls["model"], "inner", calls["model"]) is fake_model
     assert calls["tools"] == []
 
 

@@ -28,7 +28,7 @@ jobs:
     # Without AGENTSHIP_TEST_POSTGRES_URI those tests skip, and the rest of the suite stays offline.
     services:
       postgres:
-        image: postgres:16-alpine
+        image: pgvector/pgvector:pg16
         env:
           POSTGRES_USER: agentship
           POSTGRES_PASSWORD: agentship
@@ -60,6 +60,7 @@ jobs:
           # had accumulated the extras by hand.
           pip install \
             -e 'packages/agentship-core[postgres,jwt]' \
+            -e 'packages/agentship-memory[postgres]' \
             -e 'packages/agentship-langgraph[autonomous,mcp,postgres]' \
             -e 'packages/agentship-service[serve,a2a]' \
             -e 'packages/agentship-observability[phoenix]' \
@@ -112,7 +113,7 @@ jobs:
       # nothing to say about the code.
       - name: Build every wheel and sdist
         run: |
-          for pkg in agentship-core agentship-langgraph agentship-service \
+          for pkg in agentship-core agentship-memory agentship-langgraph agentship-service \
                      agentship-observability agentship-cli agentship-sdk \
                      agentship-voice agentship-sandbox agentship-sandbox-modal agentship-sandbox-k8s; do
             python -m build --outdir dist "packages/$pkg"
@@ -139,6 +140,7 @@ jobs:
           resolve() { ls "dist/$1-"*.whl | head -1; }
           /tmp/clean/bin/pip install \
             "$(resolve agentship_core)[postgres,jwt]" \
+            "$(resolve agentship_memory)[postgres]" \
             "$(resolve agentship_langgraph)[autonomous,mcp,postgres]" \
             "$(resolve agentship_service)[serve,a2a]" \
             "$(resolve agentship_observability)[phoenix]" \
@@ -189,6 +191,7 @@ jobs:
           # third-party dependencies still resolve normally from the index.
           /tmp/starter/bin/pip install \
             "$(resolve agentship_core)" \
+            "$(resolve agentship_memory)" \
             "$(resolve agentship_sandbox)" \
             "$(resolve agentship_sandbox_modal)" \
             "$(resolve agentship_sandbox_k8s)" \

@@ -21,7 +21,53 @@ they were written before the project cut tagged releases.
      finished (P02/P03/P04/P11 done 2026-08-28). From here on, an entry lands WITH its phase as a
      DoD gate. See the phase-number note at the bottom. -->
 
-## [Unreleased]
+## [0.0.5] — 2026-12-23
+
+### Fixed
+- **Opik trace readers see the conversation again, not plumbing.** Opik's OTLP ingest files any
+  attribute it has no rule for into the span's *input*, so every custom attribute (latency, cost,
+  session ids, voice timings) landed in Input panels and thread rows read as attribute dumps
+  instead of the conversation. Custom attributes are now exported namespaced so Opik files them
+  under metadata — Input shows prompts and replies (redacted, when content capture is on) and is
+  honestly empty when it is off. The boundary root span (`http.request`/`ws.session`) now carries
+  the user's message and the agent's reply, so Opik thread previews read as the conversation they
+  are.
+
+### Added
+- **Voice recognition/synthesis cost now reaches Opik's cost columns.** ASR and TTS stage spans
+  stamp `gen_ai.usage.cost` (Opik's authoritative cost override) alongside the existing
+  `agentship.voice.*` estimates, so a voice call's non-LLM two-thirds shows in per-span and
+  per-trace cost instead of only in metadata. `opik.span_type: general` pins the stage type so
+  the cost stamp cannot mislabel an ASR/TTS span as an LLM call.
+- **Agents can now see images: upload a photo and ask about it (multimodal/VLM input).** Clients
+  upload an image once (`POST /v1/assets`) and reference it in any turn (`assets` on
+  `:invoke`/`:stream`); vision-capable models (gpt-4o, Claude, Gemini) receive the image and
+  answer about it. Bytes never enter prompts, history, checkpoints or traces — the conversation
+  carries a small content-addressed, tenant-namespaced reference (`asset://`) and the bytes are
+  materialized fresh at each model call, so checkpoints stay small and a continued or resumed
+  conversation never loses the image. Asking a text-only model to look at an image fails fast
+  with an error naming the model, and a text-only engine rejects image input at the capability
+  gate — nothing is ever silently dropped. The asset store is a deployment-configured port
+  (`AssetSink`: `memory`/`local` today; Azure Blob/S3 implement the same ABC next). Studio gains
+  an attach button with thumbnails, and sent images render in the user's own bubbles.
+
+
+### Added
+- **End-to-end Opik tracing for text and voice, with media.** A chat request now traces from
+  `http.request` down through agent, node, model and tool spans with sub-agents nested under the
+  tool that dispatched them, and a voice call from `ws.session` through `voice.session`,
+  `voice.greeting` / `voice.vad` / `voice.asr` / `voice.turn` / `voice.tts` — one call, one trace,
+  grouped under a named Opik Thread. `x-trace-id` and `InvokeResponse.trace_id` are now the OTel
+  trace id Opik stores, so a response header joins straight to the trace. STT/TTS carry cost
+  estimates; barge-in marks spans `cancelled` instead of erroring them. Media (audio in/out and
+  other blobs) reaches the trace as a reference — URI, MIME type, bytes, duration, sha256 — at
+  `capture_media: reference`, or additionally as a playable Opik attachment at
+  `capture_media: attachment` via the post-hoc linker
+  `agentship_observability.opik_link_attachments.link_attachments` (Opik's OTLP ingest mints
+  server-side span ids, so attachments can only target spans after they land). Hosted Opik as an
+  exporter now requires the explicit `AGENTSHIP_OTEL_ALLOW_SAAS` opt-in, since content capture is
+  a PHI decision. Content capture redacts PHI on root spans, serializes `tool_calls` into model
+  outputs, and truncates per message so captured JSON stays valid.
 
 ### Added
 - **Image models have a vendor-free port.** `agentship.media.ImageModel` turns a prompt into

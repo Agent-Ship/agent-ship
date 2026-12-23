@@ -29,7 +29,10 @@ from __future__ import annotations
 #: 0.2.0 — added the voice span and its attributes (§4.11). Additive only: every 0.1.0 name and
 #: key is unchanged, so a reader pinned to 0.1.0 keeps working and simply sees a span it does not
 #: recognise.
-SEMCONV_VERSION = "0.2.0"
+#: 0.3.0 — added service-boundary spans (``http.request``/``ws.session``), the voice stage spans
+#: (``voice.session``/``voice.asr``/``voice.tts``/``voice.greeting``/``voice.vad``), soft tool
+#: errors, voice cost attributes, and the media-reference attribute keys. Additive only.
+SEMCONV_VERSION = "0.3.0"
 
 # --- Span names (§4.1) -------------------------------------------------------------------------
 SPAN_AGENT = "agent"  # the root span's PREFIX; see agent_span() for the name actually emitted
@@ -91,6 +94,24 @@ SPAN_OUTPUT_VALIDATE = "output.validate"
 #: network calls to other vendors, and on a slow turn they are usually the reason. A trace that
 #: showed only the agent span would put the blame on the model for time the model never spent.
 SPAN_VOICE_TURN = "voice.turn"
+#: One voice call/connection, from socket open to close. Parent of every ``voice.turn`` in the
+#: call, so a whole conversation reads as one tree instead of one tree per utterance.
+SPAN_VOICE_SESSION = "voice.session"
+#: The recognition stage of a turn (§4.11): microphone audio in, final transcript out. A child of
+#: ``voice.turn`` — it has its own span because recognition is a network call with its own cost,
+#: and conflating it into the turn made ASR time indistinguishable from model time.
+SPAN_VOICE_ASR = "voice.asr"
+#: The synthesis stage of a turn: reply text in, audio out. Cost and time-to-first-audio live here.
+SPAN_VOICE_TTS = "voice.tts"
+#: The opening greeting of a call — spoken before the first turn, so it belongs to no turn.
+SPAN_VOICE_GREETING = "voice.greeting"
+#: The end-of-turn decision (VAD + smart-turn analysis) for one user utterance.
+SPAN_VOICE_VAD = "voice.vad"
+#: One HTTP request through the runtime service (§4.12). The outermost span of a REST turn, so
+#: the tree starts at the socket rather than halfway inside the process.
+SPAN_HTTP_REQUEST = "http.request"
+#: One agent WebSocket session (``/live`` or ``/voice``) through the runtime service.
+SPAN_WS_SESSION = "ws.session"
 #: ``node.<name>`` — a LangGraph node / ADK step (repeats per node).
 NODE_PREFIX = "node."
 #: ``tool.<name>`` — one span per tool invocation.
@@ -116,6 +137,12 @@ GEN_AI_REQUEST_TEMPERATURE = "gen_ai.request.temperature"
 GEN_AI_REQUEST_MAX_TOKENS = "gen_ai.request.max_tokens"
 GEN_AI_USAGE_INPUT_TOKENS = "gen_ai.usage.input_tokens"
 GEN_AI_USAGE_OUTPUT_TOKENS = "gen_ai.usage.output_tokens"
+#: Authoritative estimated cost override understood by Opik's OTLP mapper.
+GEN_AI_USAGE_COST = "gen_ai.usage.cost"
+#: Explicit Opik span type. The cost attribute above types its span ``llm`` unconditionally,
+#: and Opik's mapper lets this key win over any inferred type — non-LLM stages (ASR/TTS)
+#: pin ``general`` with it so a cost stamp never mislabels the stage.
+OPIK_SPAN_TYPE = "opik.span_type"
 #: Of the output tokens, how many the model spent thinking. A subset of the output count,
 #: NOT an addition to it — providers bill reasoning as output, and adding it again would
 #: double-count the spend. Recorded whether or not content capture is on: it is a number,
@@ -164,6 +191,10 @@ AS_AGENT_NAME = "agentship.agent.name"
 AS_USER_ID = "agentship.user.id"
 AS_TOOL_IDEMPOTENT = "agentship.tool.idempotent"
 AS_TOOL_MCP_SERVER = "agentship.tool.mcp_server"
+#: A tool returned a structured error payload (``{"error": ...}``) instead of raising. True/yes
+#: on the tool span, so a failure that never became an exception is still visible — without it
+#: a backend outage reads as a successful call with an odd answer.
+AS_TOOL_SOFT_ERROR = "agentship.tool.soft_error"
 #: Record/replay cassette key: sha256 of the canonicalized request (§4.10). P12 keys replays here.
 AS_REPLAY_REQUEST_HASH = "agentship.replay.request_hash"
 
@@ -197,3 +228,54 @@ AS_VOICE_TTFA_MS = "agentship.voice.ttfa.ms"
 #: The stage that took the largest share of this turn — the answer to "what do I optimise next",
 #: computed once here rather than re-derived by every trace reader.
 AS_VOICE_SLOWEST_STAGE = "agentship.voice.slowest_stage"
+
+#: Cost and sizing of the voice stages, on the ``voice.asr`` / ``voice.tts`` spans. Recognition
+#: bills per audio minute, synthesis per character — both are spend, not content, so they are
+#: recorded whether or not content capture is on.
+AS_VOICE_STT_COST_USD = "agentship.voice.stt.cost.usd"
+AS_VOICE_TTS_COST_USD = "agentship.voice.tts.cost.usd"
+#: Milliseconds of user audio recognised (``voice.asr``) and of synthesized audio played
+#: (``voice.tts``). Durations rather than content: safe at any capture level.
+AS_VOICE_STT_AUDIO_MS = "agentship.voice.stt.audio.ms"
+AS_VOICE_TTS_AUDIO_MS = "agentship.voice.tts.audio.ms"
+#: Characters handed to the synthesiser on a ``voice.tts`` span — the unit synthesis bills in.
+AS_VOICE_TTS_CHARS = "agentship.voice.tts.chars"
+
+# --- Media references (§4.13) -----------------------------------------------------------------
+#: How media (audio in/out, images, video, files) appears on a span. The bytes never ride the
+#: span — a span attribute has no business carrying megabytes — so a media item is a *reference*:
+#: where the bytes are, what they are, and how big. ``capture_media`` decides whether even the
+#: reference is emitted (see the PHI gate): ``none`` (default) emits nothing, ``reference``
+#: emits these keys, ``attachment`` also uploads the bytes to the trace backend where supported.
+#:
+#: Keys are per-role (``in``/``out``) so a voice turn can carry both the audio the human sent and
+#: the audio the agent returned without one overwriting the other.
+AS_MEDIA_IN_PREFIX = "agentship.media.in."
+AS_MEDIA_OUT_PREFIX = "agentship.media.out."
+
+
+def media_attributes(role: str, ref: object) -> dict[str, object]:
+    """Build the span attributes for one media reference under ``agentship.media.<role>.``.
+
+    ``ref`` is a :class:`~agentship.observability.media.MediaRef`; its fields become
+    ``uri``/``mime_type``/``bytes``/``duration_ms``/``sha256``/``storage`` keys. ``None`` fields
+    are omitted by the observer's attribute cleaning as usual. Kept here, next to the keys, so
+    the key layout is defined in exactly one place.
+    """
+    prefix = f"agentship.media.{role}."
+    return {
+        prefix + "uri": getattr(ref, "uri", None),
+        prefix + "mime_type": getattr(ref, "mime_type", None),
+        prefix + "bytes": getattr(ref, "bytes", None),
+        prefix + "duration_ms": getattr(ref, "duration_ms", None),
+        prefix + "sha256": getattr(ref, "sha256", None),
+        prefix + "storage": getattr(ref, "storage", None),
+    }
+
+
+# --- Long-term memory -------------------------------------------------------------------------
+#: Safe structural attributes on ``memory.recall`` and ``memory.write`` spans. Record content
+#: itself travels only on ``OI_INPUT_VALUE`` / ``OI_OUTPUT_VALUE`` when ``capture_content`` is on.
+AS_MEMORY_STORE = "agentship.memory.store"  # "memory" | "postgres"
+AS_MEMORY_COUNT = "agentship.memory.count"  # records recalled or written
+AS_MEMORY_LIMIT = "agentship.memory.limit"  # requested recall limit

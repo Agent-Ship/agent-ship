@@ -13,7 +13,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import Awaitable, Callable
 
-from ..context import bind_trace_id, reset_trace_id
+from ..context import bind_trace_id, current_trace_id, reset_trace_id
 
 #: Hardening headers sent on every response. Conservative for a JSON/stream API: refuse
 #: content-type sniffing, framing, and referrer leakage.
@@ -40,7 +40,10 @@ class SecurityHeadersMiddleware:
             await self.app(scope, receive, send)
             return
 
-        trace_id = _incoming_request_id(scope) or uuid.uuid4().hex
+        # The tracing middleware (outermost) binds the backend's own trace id first; adopt it
+        # when present so the header and the trace backend never tell two different stories.
+        # The minted UUID remains the fallback for an untraced deployment.
+        trace_id = current_trace_id() or _incoming_request_id(scope) or uuid.uuid4().hex
         token = bind_trace_id(trace_id)
         try:
             await self.app(scope, receive, _stamp(send, self._extra, trace_id))

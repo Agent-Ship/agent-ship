@@ -22,9 +22,16 @@ from __future__ import annotations
 import logging
 import os
 from collections.abc import AsyncIterator
-from typing import TYPE_CHECKING, Annotated, Any, ClassVar
+from typing import TYPE_CHECKING, Annotated, Any, ClassVar, TypedDict
 
-from agentship.engines.base import Engine, EngineCapabilities, Event, Result, ResumeToken
+from agentship.engines.base import (
+    Engine,
+    EngineCapabilities,
+    Event,
+    Modality,
+    Result,
+    ResumeToken,
+)
 from agentship.errors import CapabilityError, ResumeError
 from agentship.observability import NoOpObserver, get_observer, tracing_callback_installed
 from agentship.thread_lock import resolve_thread_lock
@@ -39,15 +46,24 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.graph.message import add_messages
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import Command
-from typing_extensions import TypedDict
 
 from . import models
 from .agent import LangGraphAgent
 from .durability import open_checkpointer, open_turn_state
+from .memory import (
+    LLMFactExtractor,
+    format_recalled_memories,
+    make_short_term,
+    recall_for_turn,
+    select_short_term_messages,
+    validate_memory_spec,
+    write_after_turn,
+)
 from .templates import build_single, resolve_template
 from .templates.graph_supervisor import INTERNAL_NODES as SUPERVISOR_INTERNAL_NODES
 from .tools import ToolCallLogger
 from .tracing import ObservabilityCallback
+from .vision import assert_vision_model, wrap_for_vision
 
 _engine_logger = logging.getLogger("agentship.engine")
 
@@ -174,6 +190,26 @@ class _AgentState(TypedDict):
     messages: Annotated[list, add_messages]
 
 
+def _input_content(text: str, parts: list | None) -> Any:
+    """The HumanMessage content for one turn: a plain string, or typed blocks with images.
+
+    Text-only turns keep the plain-string form exactly as before — a block list for a
+    text-only turn would change every existing conversation's shape for no benefit. Image
+    blocks carry the asset reference form (``asset://…``), never bytes: history and
+    checkpoints stay compact, and the bytes are materialized fresh at the model-call
+    boundary (see :mod:`agentship_langgraph.vision`).
+    """
+    from agentship.parts import ImagePart
+
+    images = [p for p in (parts or []) if isinstance(p, ImagePart)]
+    if not images:
+        return text
+    blocks: list[dict] = [{"type": "text", "text": text}]
+    for image in images:
+        blocks.append({"type": "image_url", "image_url": {"url": image.asset.uri}})
+    return blocks
+
+
 class _CompiledAgent:
     """A built LangGraph agent: the compiled graph plus its system prompt.
 
@@ -193,6 +229,8 @@ class _CompiledAgent:
         bound_tools: list[str] | None = None,
         internal_nodes: frozenset[str] = frozenset(),
         mcp_servers: dict[str, str] | None = None,
+        memory_spec: Any = None,
+        fact_extractor: Any = None,
     ) -> None:
         """Bind the compiled graph, the optional system prompt, model id, and durability.
 
@@ -226,6 +264,8 @@ class _CompiledAgent:
         self.bound_tools = bound_tools or []
         self.internal_nodes = internal_nodes
         self.mcp_servers = mcp_servers or {}
+        self.memory_spec = memory_spec
+        self.fact_extractor = fact_extractor
 
     @property
     def builder(self) -> Any:
@@ -238,19 +278,24 @@ class _CompiledAgent:
         """
         return self.graph.builder
 
-    def initial_messages(self, text: str, *, resuming: bool = False) -> list:
-        """Build the seed messages for one turn: the user's input, and the system prompt once.
-
-        ``resuming`` means this thread already holds a conversation, so the system prompt is
-        already in it. Re-seeding it every turn appended a fresh copy each time — twelve turns
-        stored twelve identical system messages — which grows the context the model must read,
-        costs tokens on every subsequent turn, and repeats an instruction the model has already
-        been given. The message channel accumulates now; it did not when this was written.
+    def initial_messages(
+        self,
+        text: str,
+        *,
+        resuming: bool = False,
+        memory_context: str | None = None,
+        parts: list | None = None,
+    ) -> list:
+        """Build turn seed messages: system prompt once (skipped when ``resuming``),
+        optional recalled memory, and the user input — as typed content parts when
+        the turn carries images.
         """
         messages: list = []
         if self.system_prompt and not resuming:
             messages.append(SystemMessage(content=self.system_prompt))
-        messages.append(HumanMessage(content=text))
+        if memory_context:
+            messages.append(SystemMessage(content=memory_context))
+        messages.append(HumanMessage(content=_input_content(text, parts)))
         return messages
 
 
@@ -279,6 +324,7 @@ class LangGraphEngine(Engine):
         multi_agent=True,
         tool_calling=True,
         hitl="interrupt",
+        multimodal_in={Modality.IMAGE},
         sandbox=True,
     )
 
@@ -309,7 +355,9 @@ class LangGraphEngine(Engine):
         it rather than compiling twice. Vendor (LangChain/LangGraph) types are
         confined to this adapter; the core never sees one.
         """
+        validate_memory_spec(spec.memory)
         model = self._resolve_model(spec)
+        short_term = make_short_term(spec.memory, model)
         # {tool_name: mcp_server_name} for whatever the MCP servers supplied, so a tool span can
         # name the server it actually called instead of looking like local code.
         mcp_servers: dict[str, str] = {}
@@ -337,14 +385,14 @@ class LangGraphEngine(Engine):
             graph, members = build_declarative_supervisor(spec, model)
             prompt_owned_by_graph = True
         else:
-            template_body = resolve_template(spec)
+            template_body = (
+                build_single(spec, short_term=short_term)
+                if spec.template == "single"
+                else resolve_template(spec)
+            )
             if template_body is None and tools:
-                # The default graph only calls the model; it has no node that executes a tool. A
-                # spec that declares tools (or MCP servers) but no template means "an agent with
-                # these tools", which is the `single` template. Falling through instead bound
-                # nothing, and the model answered from its own knowledge with no error.
                 _engine_logger.debug("tools declared without a template: using template=single")
-                template_body = build_single(spec)
+                template_body = build_single(spec, short_term=short_term)
             if template_body is not None:
                 _engine_logger.debug(
                     "build path=template template=%s model=%s tools=%d",
@@ -356,13 +404,18 @@ class LangGraphEngine(Engine):
                 prompt_owned_by_graph = True
             else:
                 _engine_logger.debug("build path=default-graph model=%s", spec.model)
-                graph = self._build_graph(model)
+                graph = self._build_graph(model, short_term=short_term)
         compiled = graph if isinstance(graph, CompiledStateGraph) else graph.compile()
+        from agentship.a2ui import A2UI_SYSTEM_PROMPT
         from agentship.skills import render_agent_prompt
 
         system_prompt = (
             None if prompt_owned_by_graph else render_agent_prompt(spec.prompt, spec.skills)
         )
+        if system_prompt is not None and spec.a2ui:
+            system_prompt = f"{system_prompt}\n\n{A2UI_SYSTEM_PROMPT}"
+        elif not prompt_owned_by_graph and spec.a2ui:
+            system_prompt = A2UI_SYSTEM_PROMPT
         return _CompiledAgent(
             compiled,
             system_prompt,
@@ -379,6 +432,12 @@ class LangGraphEngine(Engine):
             internal_nodes=(
                 getattr(authored, "internal_nodes", None)
                 or (SUPERVISOR_INTERNAL_NODES if spec.members else frozenset())
+            ),
+            memory_spec=spec.memory,
+            fact_extractor=(
+                LLMFactExtractor(model)
+                if spec.memory and spec.memory.long_term and spec.memory.long_term.enabled
+                else None
             ),
         )
 
@@ -398,7 +457,7 @@ class LangGraphEngine(Engine):
         routed = getattr(ctx, "routed_model", None) if ctx is not None else None
         model_id = routed or spec.model or ""
         params = spec.params.model_dump(exclude_none=True) if spec.params else {}
-        return models.resolve_model(model_id, **params)
+        return wrap_for_vision(models.resolve_model(model_id, **params))
 
     def _resolve_tools(self, spec: AgentSpec, mcp_servers: dict[str, str] | None = None) -> list:
         """Resolve ``spec.tools`` references into bound LangChain tools (Phase 03 · C1).
@@ -443,7 +502,7 @@ class LangGraphEngine(Engine):
                 for tool in sandbox_tools(spec.sandbox, agent=spec.name)
             ]
         if spec.mcp:
-            from .mcp import discover_mcp_tools_sync
+            from .mcp import discover_mcp_tools_sync, wrap_mcp_app_tool
 
             # Discovered one server at a time so each tool can be attributed to the server that
             # served it. That attribution is the whole point of `agentship.tool.mcp_server`: in a
@@ -457,7 +516,8 @@ class LangGraphEngine(Engine):
                 # indistinguishable to the agent, including when they fail.
                 for discovered in discover_mcp_tools_sync({server_name: server_spec}):
                     mcp_servers[discovered.name] = server_name
-                    tools.append(survive_tool_errors(discovered))
+                    wrapped = wrap_mcp_app_tool(discovered, server_spec, server_name=server_name)
+                    tools.append(survive_tool_errors(wrapped))
         if spec.allowed_tools is not None:
             allow = set(spec.allowed_tools)
             before = {t.name for t in tools}
@@ -469,23 +529,43 @@ class LangGraphEngine(Engine):
                     len(dropped),
                     ", ".join(sorted(dropped)),
                 )
+        if spec.a2ui:
+            from agentship.a2ui import build_emit_a2ui_tool
+
+            tools.append(to_langchain_tool(build_emit_a2ui_tool(), confirm_writes=False))
         return tools
 
-    def _build_graph(self, model: BaseChatModel) -> Any:
+    def _build_graph(self, model: BaseChatModel, short_term: Any = None) -> Any:
         """Wire and compile the minimal ``START → agent → END`` graph for ``model``."""
+        if short_term is None:
 
-        def call_model(state: _AgentState) -> dict:
-            """Invoke the chat model on the current messages, appending its reply."""
-            reply = model.invoke(state["messages"])
-            return {"messages": [*state["messages"], reply]}
+            def call_model(state: _AgentState) -> dict:
+                reply = model.invoke(state["messages"])
+                return {"messages": [*state["messages"], reply]}
+
+            node: Any = call_model
+        else:
+
+            async def call_model_trimmed(state: _AgentState) -> dict:
+                context = await select_short_term_messages(short_term, state["messages"])
+                reply = (
+                    await model.ainvoke(context)
+                    if hasattr(model, "ainvoke")
+                    else model.invoke(context)
+                )
+                return {"messages": [reply]}
+
+            node = call_model_trimmed
 
         builder = StateGraph(_AgentState)
-        builder.add_node("agent", call_model)
+        builder.add_node("agent", node)
         builder.add_edge(START, "agent")
         builder.add_edge("agent", END)
         return builder.compile()
 
-    async def run(self, compiled: _CompiledAgent, text: str, ctx: RunContext) -> Result:
+    async def run(
+        self, compiled: _CompiledAgent, text: str, ctx: RunContext, *, parts: list | None = None
+    ) -> Result:
         """Run one turn and return the model's answer as the :class:`Result` output.
 
         Invokes the compiled graph on ``[system prompt, user input]`` and returns
@@ -505,7 +585,9 @@ class LangGraphEngine(Engine):
         # agent starts blank on every turn. `durability` is a SEPARATE promise — surviving a
         # crash and being resumable — and it is honoured in _run_durable, which additionally
         # mints a ResumeToken. Session memory must not require opting into crash recovery.
-        return await self._run_durable(compiled, text, ctx)
+        if parts:
+            assert_vision_model(ctx.routed_model or compiled.model_id)
+        return await self._run_durable(compiled, text, ctx, parts=parts)
 
     async def _run_without_memory(self, compiled: _CompiledAgent, text: str, ctx: RunContext):
         """The old stateless path: invoke the graph with no checkpointer, keeping no history.
@@ -673,7 +755,9 @@ class LangGraphEngine(Engine):
             return Result(output=None, resume_token=token, interrupt=payload)
         return Result(output=state["messages"][-1].content, resume_token=token)
 
-    async def _run_durable(self, compiled: _CompiledAgent, text: str, ctx: RunContext) -> Result:
+    async def _run_durable(
+        self, compiled: _CompiledAgent, text: str, ctx: RunContext, *, parts: list | None = None
+    ) -> Result:
         """Run one turn under a per-run checkpointer, finalizing via :meth:`_invoke_and_finalize`.
 
         Opens a per-run checkpointer (Postgres when ``AGENT_SESSION_STORE_URI`` is set, else
@@ -686,17 +770,34 @@ class LangGraphEngine(Engine):
         _engine_logger.info(
             "checkpoint store=%s thread=%s flush=%s", store, thread_id, _CHECKPOINT_FLUSH_MODE
         )
+        memory_context = format_recalled_memories(
+            await recall_for_turn(compiled.memory_spec, conninfo, ctx, text)
+        )
         async with open_turn_state(conninfo, ctx) as saver:
             graph = self._with_checkpointer(compiled, saver)
             resuming = await self._has_history(saver, thread_id)
-            return await self._invoke_and_finalize(
+            result = await self._invoke_and_finalize(
                 graph,
-                {"messages": compiled.initial_messages(text, resuming=resuming)},
+                {
+                    "messages": compiled.initial_messages(
+                        text, resuming=resuming, memory_context=memory_context, parts=parts
+                    )
+                },
                 thread_id,
                 compiled.model_id,
                 durable=compiled.durability == "checkpoint",
                 mcp_servers=compiled.mcp_servers,
             )
+        if result.interrupt is None and isinstance(result.output, str):
+            await write_after_turn(
+                compiled.memory_spec,
+                conninfo,
+                ctx,
+                text,
+                result.output,
+                compiled.fact_extractor,
+            )
+        return result
 
     async def resume(
         self,
@@ -770,7 +871,7 @@ class LangGraphEngine(Engine):
                     current_run.reset(token_ctx)
 
     async def stream(
-        self, compiled: _CompiledAgent, text: str, ctx: RunContext
+        self, compiled: _CompiledAgent, text: str, ctx: RunContext, *, parts: list | None = None
     ) -> AsyncIterator[Event]:
         """Stream the model's answer as token ``content`` chunks, then a terminal ``done``.
 
@@ -796,11 +897,27 @@ class LangGraphEngine(Engine):
         # every turn: the agent answered "what do you mean?" with a description of itself,
         # having no idea what it had just said. Streaming is a delivery mode, not a different
         # kind of conversation, so it cannot come with a different set of guarantees.
+        if parts:
+            assert_vision_model(ctx.routed_model or compiled.model_id)
         thread_id = ctx.conversation_key
-        async with open_turn_state(self._conninfo(), ctx) as saver:
+        conninfo = self._conninfo()
+        memory_context = format_recalled_memories(
+            await recall_for_turn(compiled.memory_spec, conninfo, ctx, text)
+        )
+        async with open_turn_state(conninfo, ctx) as saver:
             graph = self._with_checkpointer(compiled, saver)
             resuming = await self._has_history(saver, thread_id)
-            async for event in self._stream_graph(graph, compiled, text, thread_id, resuming):
+            async for event in self._stream_graph(
+                graph,
+                compiled,
+                text,
+                thread_id,
+                resuming,
+                ctx=ctx,
+                conninfo=conninfo,
+                memory_context=memory_context,
+                parts=parts,
+            ):
                 yield event
 
     async def amend_conversation(
@@ -845,7 +962,17 @@ class LangGraphEngine(Engine):
             return False
 
     async def _stream_graph(
-        self, graph: Any, compiled: _CompiledAgent, text: str, thread_id: str, resuming: bool
+        self,
+        graph: Any,
+        compiled: _CompiledAgent,
+        text: str,
+        thread_id: str,
+        resuming: bool,
+        *,
+        ctx: RunContext,
+        conninfo: str | None = None,
+        memory_context: str | None = None,
+        parts: list | None = None,
     ) -> AsyncIterator[Event]:
         """Drive one streamed turn over ``graph``, already bound to a checkpointer."""
         # Two modes, because they carry different things: "messages" gives the model's
@@ -853,12 +980,19 @@ class LangGraphEngine(Engine):
         # the tool node's ToolMessage appears. Listening on messages alone is why tool
         # results were invisible to a streaming client.
         stream = graph.astream(
-            {"messages": compiled.initial_messages(text, resuming=resuming)},
+            {
+                "messages": compiled.initial_messages(
+                    text, resuming=resuming, memory_context=memory_context, parts=parts
+                )
+            },
             stream_mode=["messages", "updates"],
             config=self._thread_config(thread_id, compiled.mcp_servers),
         )
         streamed_content = False
+        collected_chunks: list[str] = []
         last_full_content: Any = None
+        a2ui_emitted = 0
+        mcp_apps_emitted = 0
         #: The pending interrupts, once the graph reports one. A streamed turn ends the same way
         #: whether it finished or paused — the events simply stop — so the difference has to be
         #: captured while it is being told to us.
@@ -900,11 +1034,18 @@ class LangGraphEngine(Engine):
                                         "args": call.get("args") or {},
                                     },
                                 )
+                    while a2ui_emitted < len(ctx.a2ui_messages):
+                        yield Event(type="a2ui", data=ctx.a2ui_messages[a2ui_emitted])
+                        a2ui_emitted += 1
+                    while mcp_apps_emitted < len(ctx.mcp_apps):
+                        yield Event(type="mcp_app", data=ctx.mcp_apps[mcp_apps_emitted])
+                        mcp_apps_emitted += 1
                     continue
                 message, metadata = payload
-                # A supervisor's classify node emits the routing label, which is bookkeeping,
-                # not the reply. Streaming it prefixed the answer with "web_researcher".
-                if (metadata or {}).get("langgraph_node") in compiled.internal_nodes:
+                meta = metadata or {}
+                if meta.get("langgraph_node") in compiled.internal_nodes or (
+                    "agentship:internal" in (meta.get("tags") or ())
+                ):
                     continue
                 if isinstance(message, AIMessageChunk):
                     if message.content or (message.additional_kwargs or {}).get(
@@ -917,6 +1058,7 @@ class LangGraphEngine(Engine):
                             yield Event(type="reasoning", data=reasoning)
                         if answer:
                             streamed_content = True
+                            collected_chunks.append(answer)
                             yield Event(type="content", data=answer)
                 elif isinstance(message, AIMessage) and message.content:
                     # Same split for a whole (non-chunk) reply, so a model that does not
@@ -942,10 +1084,28 @@ class LangGraphEngine(Engine):
             if models.is_provider_error(exc):
                 raise models.map_model_error(compiled.model_id, exc) from exc
             raise
+        while a2ui_emitted < len(ctx.a2ui_messages):
+            yield Event(type="a2ui", data=ctx.a2ui_messages[a2ui_emitted])
+            a2ui_emitted += 1
+        while mcp_apps_emitted < len(ctx.mcp_apps):
+            yield Event(type="mcp_app", data=ctx.mcp_apps[mcp_apps_emitted])
+            mcp_apps_emitted += 1
         if not streamed_content and last_full_content:
             yield Event(type="content", data=last_full_content)
         if interrupted:
             yield await self._pause_event(graph, compiled, thread_id, interrupted)
+        else:
+            assistant_text = (
+                "".join(collected_chunks) if streamed_content else str(last_full_content or "")
+            )
+            await write_after_turn(
+                compiled.memory_spec,
+                conninfo,
+                ctx,
+                text,
+                assistant_text,
+                compiled.fact_extractor,
+            )
         yield Event(type="done")
 
     async def _pause_event(

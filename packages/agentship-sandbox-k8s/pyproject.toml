@@ -4,13 +4,13 @@ build-backend = "hatchling.build"
 
 [project]
 name = "agentship-sandbox-k8s"
-version = "0.0.4"
+version = "0.0.5"
 description = "Kubernetes runner for AgentShip sandboxes — a fresh kubernetes-sigs/agent-sandbox Sandbox (pod) per call, isolation from the cluster RuntimeClass, egress cut by NetworkPolicy."
 readme = "README.md"
 requires-python = ">=3.13"
 license = "Apache-2.0"
 dependencies = [
-    "agentship-sandbox==0.0.4",
+    "agentship-sandbox==0.0.5",
     "kubernetes>=30.0",
 ]
 

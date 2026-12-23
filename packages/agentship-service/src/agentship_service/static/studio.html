@@ -248,6 +248,47 @@ main { flex: 1; display: flex; min-height: 0; }
 }
 @keyframes blink { 50% { opacity: 0; } }
 
+/* --- A2UI 1.0 Basic Catalog surfaces ------------------------------------- */
+.a2ui-surfaces { display: flex; flex-direction: column; gap: 10px; margin-top: 10px; }
+.a2ui-surface {
+  background: var(--surface2); border: 1px solid var(--border);
+  border-radius: 10px; padding: 12px 14px;
+}
+.a2ui-col { display: flex; flex-direction: column; gap: 8px; }
+.a2ui-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.a2ui-card {
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: 8px; padding: 10px 12px;
+}
+.a2ui-list { display: flex; flex-direction: column; gap: 6px; padding-left: 0; list-style: none; }
+.a2ui-btn {
+  font: inherit; font-size: 13px; color: var(--t1); cursor: pointer;
+  background: var(--accentdim); border: 1px solid var(--accentb);
+  border-radius: 7px; padding: 6px 12px;
+}
+.a2ui-btn:hover { filter: brightness(1.1); }
+.a2ui-field { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; color: var(--t2); }
+.a2ui-input {
+  font: inherit; font-size: 13px; color: var(--t1); background: var(--surface);
+  border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px;
+}
+.a2ui-check { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--t1); }
+.a2ui-action-chip {
+  font-size: 12px; color: var(--t2); cursor: default;
+  background: var(--accentdim); border: 1px solid var(--accentb);
+  border-radius: 999px; padding: 3px 10px; display: inline-flex; align-items: center; gap: 6px;
+}
+.a2ui-action-chip .a2ui-action-kind { color: var(--t3); font-size: 10.5px; text-transform: uppercase; letter-spacing: .04em; }
+.a2ui-divider { border: 0; border-top: 1px solid var(--border); margin: 4px 0; }
+.a2ui-img { max-width: 100%; border-radius: 6px; }
+.a2ui-caption { font-size: 12px; color: var(--t3); }
+.a2ui-unknown { font-family: var(--mono); font-size: 11.5px; color: var(--t3); }
+.mcp-apps { display: flex; flex-direction: column; gap: 10px; margin-top: 10px; }
+.mcp-app-frame {
+  width: 100%; min-height: 220px; border: 1px solid var(--border);
+  border-radius: 10px; background: var(--surface);
+}
+
 /* The agent-specific empty state. Left-aligned and narrow rather than centred in the void:
    it reads as the first thing in a conversation, which is what it is about to become. */
 .starters { max-width: 620px; margin: 0 auto; padding: 30px 20px 20px; }
@@ -325,6 +366,13 @@ button.mic.hearing { animation: micpulse 1.2s ease-in-out infinite; }
 .lat .bar i.worst { background: var(--amber); }
 .lat .v { width: 48px; text-align: right; font-family: var(--mono); color: var(--t2); }
 #composer { flex: none; border-top: 1px solid var(--border); background: var(--surface); padding: 12px 18px 14px; }
+#attachments { max-width: 780px; margin: 0 auto; display: flex; gap: 8px; flex-wrap: wrap; }
+#attachments:empty { display: none; }
+#attachments .thumb { position: relative; width: 56px; height: 56px; border-radius: 8px; overflow: hidden; border: 1px solid var(--border); }
+#attachments .thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+#attachments .thumb.uploading { opacity: 0.5; }
+#attachments .thumb button { position: absolute; top: 1px; right: 1px; width: 16px; height: 16px; border-radius: 50%; border: none; background: rgba(0,0,0,0.65); color: #fff; font-size: 11px; line-height: 1; cursor: pointer; padding: 0; }
+.msg .bubble img.attached { max-width: 260px; border-radius: 8px; display: block; margin-top: 6px; }
 .composerinner { max-width: 780px; margin: 0 auto; display: flex; gap: 9px; align-items: flex-end; }
 #input {
   flex: 1; resize: none; min-height: 44px; max-height: 190px;
@@ -373,6 +421,10 @@ button.mic.hearing { animation: micpulse 1.2s ease-in-out infinite; }
 .frame.guard { border-left-color: var(--amber); }
 .frame.note .type { color: var(--accent); }
 .frame.note { border-left-color: var(--accent); }
+.frame.a2ui .type { color: var(--accent); }
+.frame.a2ui { border-left-color: var(--accent); }
+.frame.mcp_app .type { color: var(--purple); }
+.frame.mcp_app { border-left-color: var(--purple); }
 
 /* --- settings dialog ----------------------------------------------------- */
 #settings {
@@ -491,7 +543,10 @@ button.mic.hearing { animation: micpulse 1.2s ease-in-out infinite; }
         </div>
       </div>
       <div id="composer">
+        <div id="attachments"></div>
         <div class="composerinner">
+          <button class="iconbtn" id="attach" title="Attach an image — the agent sees it when its model can read images">📎</button>
+          <input type="file" id="attachinput" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden>
           <textarea id="input" rows="1" placeholder="Send a message…  (Enter to send, Shift+Enter for a newline)"></textarea>
           <button id="send">Send</button>
         </div>
@@ -771,6 +826,7 @@ function badgesFor(card) {
   if (spec.voice) {
     add("voice", "green", `${spec.voice.stt} → agent → ${spec.voice.tts}`);
   }
+  if (spec.a2ui) add("a2ui", "green", "A2UI 1.0 generative UI");
   if (spec.members && spec.members.length) add("team of " + spec.members.length);
   if (spec.template && spec.template !== "single") add(spec.template);
   if (spec.durability && spec.durability !== "none") add(spec.durability, "amber");
@@ -1158,6 +1214,80 @@ function showPauseHint() {
 
 /* --- sending a turn ------------------------------------------------------ */
 
+/* --- attachments --------------------------------------------------------- */
+
+/* Images staged for the next turn: [{asset_id, mime, url, uploading}]. Uploads happen at
+   pick time, not send time — a turn's payload carries only the small asset ids, never the
+   bytes, so there is nothing large to retry if a turn fails. */
+chat.attachments = [];
+
+function pickAttachments() {
+  el("attachinput").click();
+}
+
+async function attachFiles(files) {
+  for (const file of files) {
+    const entry = { asset_id: null, mime: file.type, url: URL.createObjectURL(file), uploading: true };
+    chat.attachments.push(entry);
+    showAttachments();
+    try {
+      const key = apiKey();
+      const headers = { "Content-Type": file.type };
+      if (key) headers["Authorization"] = "Bearer " + key;
+      const response = await fetch("/v1/assets", { method: "POST", headers, body: file });
+      if (!response.ok) {
+        const problem = await readProblem(response);
+        throw new Error(problem.detail);
+      }
+      const ref = await response.json();
+      entry.asset_id = ref.asset_id;
+    } catch (err) {
+      chat.attachments = chat.attachments.filter((a) => a !== entry);
+      addMessage("failed", "Upload failed: " + err.message);
+    } finally {
+      entry.uploading = false;
+      showAttachments();
+    }
+  }
+}
+
+function dropAttachment(entry) {
+  chat.attachments = chat.attachments.filter((a) => a !== entry);
+  showAttachments();
+}
+
+// Paint the staged thumbnails above the composer.
+function showAttachments() {
+  const strip = el("attachments");
+  strip.innerHTML = "";
+  for (const entry of chat.attachments) {
+    const thumb = document.createElement("div");
+    thumb.className = "thumb" + (entry.uploading ? " uploading" : "");
+    const img = document.createElement("img");
+    img.src = entry.url;
+    thumb.appendChild(img);
+    const x = document.createElement("button");
+    x.textContent = "×";
+    x.title = "Remove";
+    x.addEventListener("click", () => dropAttachment(entry));
+    thumb.appendChild(x);
+    strip.appendChild(thumb);
+  }
+}
+
+/* Render the staged images into the user's own bubble, so the transcript shows what the
+   agent was actually shown. Uses the authenticated asset endpoint — the object URLs die
+   with the page, the asset ids do not. */
+function attachImagesTo(bubbleBody, attachments) {
+  for (const entry of attachments) {
+    if (!entry.asset_id) continue;
+    const img = document.createElement("img");
+    img.className = "attached";
+    img.src = entry.url;
+    bubbleBody.appendChild(img);
+  }
+}
+
 // Enable or disable the composer while a turn is in flight.
 function setBusy(busy) {
   chat.busy = busy;
@@ -1165,12 +1295,40 @@ function setBusy(busy) {
   el("input").disabled = busy;
 }
 
-/* Send whatever is in the composer. Routes to :resume when a run is paused,
-   otherwise to :stream or :invoke depending on the toggle. */
-async function sendTurn() {
+/* An A2UI button dispatch, rendered as a compact chip rather than a user bubble: the
+   click is the UI's doing, not something the person typed. The agent still receives the
+   action as a text turn — there is no structured action channel yet — but the transcript
+   shows what actually happened. The full payload rides in the chip's tooltip. */
+function addA2UIActionChip(payload) {
+  const row = document.createElement("div");
+  row.className = "msg user";
+  const chip = document.createElement("div");
+  chip.className = "a2ui-action-chip";
+  chip.title = JSON.stringify(payload, null, 2);
+  const kind = document.createElement("span");
+  kind.className = "a2ui-action-kind";
+  kind.textContent = "action";
+  const name = document.createElement("span");
+  name.textContent = payload.action;
+  chip.appendChild(kind);
+  chip.appendChild(name);
+  row.appendChild(chip);
+  el("turns").appendChild(row);
+  scrollToEnd();
+}
+
+/* Send whatever is in the composer — or, when ``actionPayload`` is passed (an object with
+   an ``action`` name, from an A2UI button), a synthesized action turn. Clicking Send or
+   pressing Enter passes the DOM event instead, which never has a string ``action``. */
+async function sendTurn(actionPayload) {
   const input = el("input");
-  const text = input.value.trim();
-  if (!text || chat.busy) return;
+  const isAction = Boolean(actionPayload) && typeof actionPayload.action === "string";
+  const text = isAction ? "User action: " + JSON.stringify(actionPayload) : input.value.trim();
+  if ((!text && !chat.attachments.length) || chat.busy) return;
+  if (chat.attachments.some((a) => a.uploading)) {
+    addMessage("failed", "Still uploading — give it a second.");
+    return;
+  }
   if (!chat.selected) {
     // Silence here is what made the UI look broken: the message vanished with no reason.
     addMessage("failed", chat.agents.length
@@ -1180,15 +1338,27 @@ async function sendTurn() {
   }
   input.value = "";
   input.style.height = "auto";
-  addMessage("user", text);
+  // A machine-generated action turn never consumes staged attachments: mixing the person's
+  // half-finished upload into a synthetic action payload would send something nobody chose.
+  let assets = [];
+  if (isAction) {
+    addA2UIActionChip(actionPayload);
+  } else {
+    const staged = chat.attachments;
+    assets = staged.map((a) => a.asset_id).filter(Boolean);
+    chat.attachments = [];
+    showAttachments();
+    const userBubble = addMessage("user", text || "(image)");
+    attachImagesTo(userBubble, staged);
+  }
   setBusy(true);
   try {
     if (chat.resumeToken) {
       await resumeTurn(text);
     } else if (streamingOn() && (chat.selected.streaming || (chat.selected.capabilities || {}).streaming)) {
-      await streamTurn(text);
+      await streamTurn(text, assets);
     } else {
-      await invokeTurn(text);
+      await invokeTurn(text, assets);
     }
   } catch (err) {
     addMessage("failed", err.message);
@@ -1200,7 +1370,7 @@ async function sendTurn() {
 }
 
 // One non-streaming turn through :invoke.
-async function invokeTurn(text) {
+async function invokeTurn(text, assets) {
   // :invoke returns once, at the end, so there are no frames to derive a status from. Say
   // "Working…" for the duration anyway: without it, turning streaming off removed the
   // status feature entirely and left the same silent wait it exists to fix.
@@ -1214,6 +1384,7 @@ async function invokeTurn(text) {
         input: text,
         session_id: chat.sessionId,
         overrides: modelOverride(),
+        assets: assets || [],
       }),
     });
     await showTurnResult(response);
@@ -1265,7 +1436,15 @@ async function showTurnResult(response) {
   addFrame("done", "", { output: body.output, usage: body.usage });
   showIds(body.trace_id);
   showPauseHint();
-  addMessage("agent", asText(body.output));
+  const msgBody = addMessage("agent", asText(body.output));
+  if (Array.isArray(body.a2ui) && body.a2ui.length) {
+    const surfaces = {};
+    for (const env of body.a2ui) applyA2UIMessage(surfaces, env);
+    mountA2UISurfaces(msgBody, surfaces);
+  }
+  if (Array.isArray(body.mcp_apps) && body.mcp_apps.length) {
+    mountMcpApps(msgBody, body.mcp_apps);
+  }
   if (chat.resumeToken) {
     addMessage("pause", pauseQuestion(chat.interrupt));
   }
@@ -1280,13 +1459,14 @@ function asText(output) {
 
 /* One streaming turn through :stream. EventSource cannot POST, so the SSE body
    is read off the fetch stream and framed here. */
-async function streamTurn(text) {
+async function streamTurn(text, assets) {
   const response = await callApi("/v1/agents/" + encodeURIComponent(chat.selected.name) + ":stream", {
     method: "POST",
     body: JSON.stringify({
       input: text,
       session_id: chat.sessionId,
       overrides: modelOverride(),
+      assets: assets || [],
     }),
   });
   if (!response.ok) {
@@ -1299,6 +1479,8 @@ async function streamTurn(text) {
   body.classList.add("caret");
   addStep(body, "Thinking\u2026");
   let text_so_far = "";
+  const surfaces = {};
+  const mcpApps = [];
   await readSseFrames(response, (frame) => {
     addFrame(frame.type, frame.seq, frame.data);
     const data = frame.data || {};
@@ -1310,6 +1492,18 @@ async function streamTurn(text) {
     if (frame.type === "error") {
       body.classList.remove("caret");
       addMessage("failed", data.detail || "the stream failed");
+      return;
+    }
+    if (frame.type === "a2ui") {
+      applyA2UIMessage(surfaces, data);
+      mountA2UISurfaces(body, surfaces);
+      scrollToEnd();
+      return;
+    }
+    if (frame.type === "mcp_app") {
+      mcpApps.push(data);
+      mountMcpApps(body, mcpApps);
+      scrollToEnd();
       return;
     }
     const status = statusFor(frame.type, data);
@@ -1345,10 +1539,208 @@ async function streamTurn(text) {
   // The turn is over, so the panel is a record of what it thought, not a live status.
   const panel = body.parentElement.querySelector(".reasoning summary");
   if (panel) panel.textContent = "Reasoning";
-  if (!text_so_far) body.innerHTML = renderMarkdown("_(no output)_");
+  if (!text_so_far && !Object.keys(surfaces).length && !mcpApps.length) {
+    body.innerHTML = renderMarkdown("_(no output)_");
+  }
   if (chat.resumeToken) {
     addMessage("pause", pauseQuestion(chat.interrupt));
   }
+}
+
+/* --- A2UI 1.0 Basic Catalog renderer ------------------------------------- */
+
+function a2uiResolvePath(model, path) {
+  if (!path || path === "/") return model;
+  const parts = String(path).replace(/^\/+/, "").split("/");
+  let cur = model;
+  for (const part of parts) {
+    if (cur === null || cur === undefined || typeof cur !== "object") return undefined;
+    cur = cur[part.replace(/~1/g, "/").replace(/~0/g, "~")];
+  }
+  return cur;
+}
+
+function a2uiSetPath(model, path, value) {
+  if (!path || path === "/") {
+    if (value && typeof value === "object" && !Array.isArray(value)) {
+      Object.keys(model).forEach((k) => delete model[k]);
+      Object.assign(model, value);
+    }
+    return;
+  }
+  const parts = String(path).replace(/^\/+/, "").split("/").map((p) => p.replace(/~1/g, "/").replace(/~0/g, "~"));
+  let cur = model;
+  for (let i = 0; i < parts.length - 1; i++) {
+    if (!cur[parts[i]] || typeof cur[parts[i]] !== "object") cur[parts[i]] = {};
+    cur = cur[parts[i]];
+  }
+  const leaf = parts[parts.length - 1];
+  if (value === null || value === undefined) delete cur[leaf];
+  else cur[leaf] = value;
+}
+
+function a2uiResolveValue(val, model) {
+  if (val === null || val === undefined) return "";
+  if (typeof val !== "object") return val;
+  if ("literalString" in val) return val.literalString;
+  if ("literalNumber" in val) return val.literalNumber;
+  if ("literalBoolean" in val) return val.literalBoolean;
+  if ("path" in val) {
+    const resolved = a2uiResolvePath(model, val.path);
+    return resolved === undefined ? "" : resolved;
+  }
+  return "";
+}
+
+function applyA2UIMessage(surfaces, msg) {
+  if (!msg || typeof msg !== "object") return;
+  if (msg.createSurface) {
+    const cs = msg.createSurface;
+    const surface = { id: cs.surfaceId, components: {}, dataModel: Object.assign({}, cs.dataModel || {}) };
+    for (const c of cs.components || []) if (c && c.id) surface.components[c.id] = c;
+    surfaces[cs.surfaceId] = surface;
+  } else if (msg.updateComponents) {
+    const uc = msg.updateComponents;
+    const surface = surfaces[uc.surfaceId] || (surfaces[uc.surfaceId] = { id: uc.surfaceId, components: {}, dataModel: {} });
+    for (const c of uc.components || []) if (c && c.id) surface.components[c.id] = c;
+  } else if (msg.updateDataModel) {
+    const ud = msg.updateDataModel;
+    const surface = surfaces[ud.surfaceId];
+    if (surface) a2uiSetPath(surface.dataModel, ud.path || "/", ud.value);
+  } else if (msg.deleteSurface) {
+    delete surfaces[msg.deleteSurface.surfaceId];
+  }
+}
+
+function a2uiChildIds(comp) {
+  if (Array.isArray(comp.children)) return comp.children;
+  if (comp.children && Array.isArray(comp.children.explicitList)) return comp.children.explicitList;
+  if (typeof comp.child === "string") return [comp.child];
+  return [];
+}
+
+function renderA2UIComponentHtml(surface, id, seen) {
+  if (!id || seen[id]) return "";
+  const comp = surface.components[id];
+  if (!comp) return "";
+  seen[id] = true;
+  const kind = comp.component || comp.type || "Unknown";
+  const model = surface.dataModel || {};
+  const kids = () => a2uiChildIds(comp).map((cid) => renderA2UIComponentHtml(surface, cid, seen)).join("");
+  if (kind === "Text") {
+    const txt = escapeHtml(String(a2uiResolveValue(comp.text, model)));
+    const hint = comp.usageHint || "body";
+    if (/^h[1-5]$/.test(hint)) return `<${hint}>${txt}</${hint}>`;
+    if (hint === "caption") return `<div class="a2ui-caption">${txt}</div>`;
+    return `<p>${txt}</p>`;
+  }
+  if (kind === "Column") return `<div class="a2ui-col">${kids()}</div>`;
+  if (kind === "Row") return `<div class="a2ui-row">${kids()}</div>`;
+  if (kind === "Card") return `<div class="a2ui-card">${kids()}</div>`;
+  if (kind === "List") return `<div class="a2ui-list">${kids()}</div>`;
+  if (kind === "Divider") return `<hr class="a2ui-divider">`;
+  if (kind === "Image") {
+    const url = String(a2uiResolveValue(comp.url, model));
+    if (!/^https?:\/\//i.test(url)) return "";
+    const alt = escapeHtml(String(a2uiResolveValue(comp.alt || "", model)));
+    return `<img class="a2ui-img" src="${escapeHtml(url)}" alt="${alt}">`;
+  }
+  if (kind === "Button") {
+    const label = comp.label ? escapeHtml(String(a2uiResolveValue(comp.label, model))) : kids();
+    const action = (comp.action && comp.action.name) ? comp.action.name : id;
+    return `<button type="button" class="a2ui-btn" data-a2ui-surface="${escapeHtml(surface.id)}" data-a2ui-action="${escapeHtml(action)}">${label || escapeHtml(action)}</button>`;
+  }
+  if (kind === "TextField") {
+    const label = escapeHtml(String(a2uiResolveValue(comp.label || "", model)));
+    const binding = comp.value || comp.text;
+    const path = (binding && typeof binding === "object" && binding.path) ? binding.path : ("/" + id);
+    const val = escapeHtml(String(a2uiResolveValue(binding, model)));
+    return `<label class="a2ui-field"><span>${label}</span><input class="a2ui-input" type="text" value="${val}" data-a2ui-surface="${escapeHtml(surface.id)}" data-a2ui-path="${escapeHtml(path)}"></label>`;
+  }
+  if (kind === "CheckBox") {
+    const label = escapeHtml(String(a2uiResolveValue(comp.label || "", model)));
+    const binding = comp.value;
+    const path = (binding && typeof binding === "object" && binding.path) ? binding.path : ("/" + id);
+    const checked = a2uiResolveValue(binding, model) ? " checked" : "";
+    return `<label class="a2ui-check"><input type="checkbox"${checked} data-a2ui-surface="${escapeHtml(surface.id)}" data-a2ui-path="${escapeHtml(path)}"><span>${label}</span></label>`;
+  }
+  return `<div class="a2ui-unknown">[A2UI: ${escapeHtml(String(kind))}]</div>`;
+}
+
+function renderA2UISurfaceHtml(surface) {
+  const ids = Object.keys(surface.components || {});
+  if (!ids.length) return "";
+  const rootId = surface.components.root ? "root" : ids[0];
+  return `<div class="a2ui-surface" data-surface-id="${escapeHtml(surface.id)}">${renderA2UIComponentHtml(surface, rootId, {})}</div>`;
+}
+
+function mountA2UISurfaces(body, surfaces) {
+  const host = body.parentElement;
+  let wrap = host.querySelector(".a2ui-surfaces");
+  const list = Object.values(surfaces);
+  if (!list.length) {
+    if (wrap) wrap.remove();
+    return;
+  }
+  if (!wrap) {
+    wrap = document.createElement("div");
+    wrap.className = "a2ui-surfaces";
+    host.appendChild(wrap);
+  }
+  wrap.innerHTML = list.map(renderA2UISurfaceHtml).join("");
+  wrap.querySelectorAll("[data-a2ui-path]").forEach((inp) => {
+    const sync = () => {
+      const s = surfaces[inp.dataset.a2uiSurface];
+      if (!s) return;
+      a2uiSetPath(s.dataModel, inp.dataset.a2uiPath, inp.type === "checkbox" ? inp.checked : inp.value);
+    };
+    inp.addEventListener(inp.type === "checkbox" ? "change" : "input", sync);
+  });
+  wrap.querySelectorAll("[data-a2ui-action]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const s = surfaces[btn.dataset.a2uiSurface];
+      const payload = { action: btn.dataset.a2uiAction, surfaceId: btn.dataset.a2uiSurface, dataModel: s ? s.dataModel : {} };
+      sendTurn(payload);
+    });
+  });
+}
+
+/* --- MCP Apps (SEP-1865) sandboxed iframe renderer ----------------------- */
+
+function buildMcpAppCsp(csp) {
+  const connect = (csp && Array.isArray(csp.connectDomains) && csp.connectDomains.length)
+    ? csp.connectDomains.join(" ") : "'none'";
+  const resource = (csp && Array.isArray(csp.resourceDomains) && csp.resourceDomains.length)
+    ? csp.resourceDomains.join(" ") : "'none'";
+  return `default-src 'none'; script-src 'unsafe-inline' ${resource}; style-src 'unsafe-inline' ${resource}; img-src data: ${resource}; connect-src ${connect}`;
+}
+
+function renderMcpAppHtml(app) {
+  if (!app || typeof app.uri !== "string" || !app.uri.startsWith("ui://")) return "";
+  const mime = String(app.mimeType || "text/html;profile=mcp-app").toLowerCase();
+  if (!mime.startsWith("text/html;profile=mcp-app")) return "";
+  const cspTag = `<meta http-equiv="Content-Security-Policy" content="${escapeHtml(buildMcpAppCsp(app.csp))}">`;
+  const rawHtml = String(app.html || "");
+  const doc = /<head[\s>]/i.test(rawHtml)
+    ? rawHtml.replace(/<head([\s>])/i, `<head$1${cspTag}`)
+    : `<!DOCTYPE html><html><head>${cspTag}</head><body>${rawHtml}</body></html>`;
+  const title = escapeHtml(app.tool || app.uri);
+  return `<iframe class="mcp-app-frame" title="${title}" data-mcp-uri="${escapeHtml(app.uri)}" sandbox="allow-scripts" referrerpolicy="no-referrer" srcdoc="${escapeHtml(doc)}"></iframe>`;
+}
+
+function mountMcpApps(body, apps) {
+  const host = body.parentElement;
+  let wrap = host.querySelector(".mcp-apps");
+  if (!apps || !apps.length) {
+    if (wrap) wrap.remove();
+    return;
+  }
+  if (!wrap) {
+    wrap = document.createElement("div");
+    wrap.className = "mcp-apps";
+    host.appendChild(wrap);
+  }
+  wrap.innerHTML = apps.map(renderMcpAppHtml).join("");
 }
 
 /* What to show on the status line for a frame, or "" to leave it unchanged.
@@ -1529,6 +1921,11 @@ function start() {
   el("clearframes").onclick = () => { el("frames").innerHTML = ""; };
   el("showkey").onchange = (event) => { el("keyinput").type = event.target.checked ? "text" : "password"; };
   el("send").onclick = sendTurn;
+  el("attach").onclick = pickAttachments;
+  el("attachinput").addEventListener("change", (e) => {
+    attachFiles(Array.from(e.target.files || []));
+    e.target.value = "";
+  });
   // Voice is a way of taking a turn in this conversation, so its control lives with Send.
   el("talk").onclick = toggleTalk;
   el("settings").onclick = (event) => { if (event.target === el("settings")) closeKeyDialog(); };

@@ -99,6 +99,14 @@ def _otel_edges(exporter: InMemorySpanExporter) -> list[tuple[str, str]]:
     )
 
 
+def _wire(key: str) -> str:
+    """The OTel wire key: custom keys are namespaced so Opik files them as metadata."""
+    passthrough = ("input.", "output.", "gen_ai.", "opik.")
+    if key in ("input", "output", "thread_id") or key.startswith(passthrough):
+        return key
+    return "opik.metadata." + key
+
+
 def _as_list(value: object) -> list:
     """Normalise a scalar or sequence attribute to a list for cross-observer comparison."""
     return list(value) if isinstance(value, (list, tuple)) else [value]
@@ -133,5 +141,6 @@ async def test_callback_model_attributes_match_across_observers() -> None:
 
     for key in _MODEL_ATTR_KEYS:
         assert key in rec_model.attrs, f"RecordingObserver dropped {key}"
-        assert key in otel_model.attributes, f"OTelObserver dropped {key}"
-        assert list(_as_list(rec_model.attrs[key])) == list(_as_list(otel_model.attributes[key]))
+        wire = _wire(key)
+        assert wire in otel_model.attributes, f"OTelObserver dropped {key}"
+        assert list(_as_list(rec_model.attrs[key])) == list(_as_list(otel_model.attributes[wire]))

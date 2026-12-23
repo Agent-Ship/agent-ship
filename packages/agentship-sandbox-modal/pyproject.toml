@@ -4,13 +4,13 @@ build-backend = "hatchling.build"
 
 [project]
 name = "agentship-sandbox-modal"
-version = "0.0.4"
+version = "0.0.5"
 description = "Modal runner for AgentShip sandboxes — runs an agent's generated code in a Modal sandbox (gVisor/microVM), for development, evals and GPU workloads."
 readme = "README.md"
 requires-python = ">=3.13"
 license = "Apache-2.0"
 dependencies = [
-    "agentship-sandbox==0.0.4",
+    "agentship-sandbox==0.0.5",
     "modal>=1.0",
 ]
 

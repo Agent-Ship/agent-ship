@@ -265,6 +265,14 @@ class ModelParams(BaseModel):
     reasoning_effort: Literal["none", "minimal", "low", "medium", "high"] | None = None
 
 
+def _capture_media_env() -> str:
+    """The default media-capture mode from ``AGENTSHIP_CAPTURE_MEDIA`` (``none`` when unset/bad)."""
+    import os
+
+    value = os.getenv("AGENTSHIP_CAPTURE_MEDIA", "none")
+    return value if value in ("none", "reference", "attachment") else "none"
+
+
 class ObservabilitySpec(BaseModel):
     """The ``observability`` block on an :class:`AgentSpec`: whether and how to trace the agent.
 
@@ -294,6 +302,14 @@ class ObservabilitySpec(BaseModel):
     )
     #: PHI gate — when false (default), prompt/response content is never put on a span.
     capture_content: bool = False
+    #: Media gate — how captured media (voice audio, files, images) reaches the trace.
+    #: ``none`` (default): nothing. ``reference``: bytes go to the deployment's media sink and
+    #: the span carries only the reference. ``attachment``: additionally uploads to the trace
+    #: backend's attachment store where it supports one (Opik does). Media is as sensitive as
+    #: content, so this is independent of ``capture_content`` and conservative by default.
+    capture_media: Literal["none", "reference", "attachment"] = Field(
+        default_factory=lambda: _capture_media_env()
+    )
     #: Fraction of traces kept, 0.0–1.0. A root's keep/drop decision is inherited by its children.
     sample_ratio: float = 1.0
     #: Opt-in for exporters that ship spans off-box (e.g. LangSmith); false blocks that egress.
@@ -414,6 +430,42 @@ class VoiceSpec(BaseModel):
     fallback_text: str = "Sorry — something went wrong on my end."
 
 
+class ShortTermMemorySpec(BaseModel):
+    """Within-session context trimming: window, token budget, or model summarization."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    strategy: Literal["window", "tokens", "summarize"] = "window"
+    max_turns: int = Field(default=20, ge=1)
+    max_tokens: int = Field(default=8000, ge=1)
+    keep_recent: int = Field(default=4, ge=1)
+
+
+class LongTermMemorySpec(BaseModel):
+    """Cross-session user memory backed by any registered ``agentship.memory_stores`` plugin."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool = True
+    store: str = "memory"
+    recall_limit: int = Field(default=5, ge=1, le=50)
+    extract: bool = True
+    embedding_model: str | None = None
+    embedding_dimensions: int = Field(default=1536, ge=1)
+    require_vector_search: bool = False
+    require_bitemporal: bool = False
+    options: dict[str, Any] = Field(default_factory=dict)
+
+
+class MemorySpec(BaseModel):
+    """Declarative ``memory:`` block combining optional short-term and long-term memory."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    short_term: ShortTermMemorySpec | None = None
+    long_term: LongTermMemorySpec | None = None
+
+
 class AgentSpec(BaseModel):
     """The declarative definition of an agent (the authoring/control layer).
 
@@ -472,6 +524,8 @@ class AgentSpec(BaseModel):
     #: When true the agent asks to stream tokens; the capability gate rejects this
     #: at build time on an engine that does not declare streaming.
     streaming: bool = False
+    #: When true the agent may emit A2UI 1.0 UI surfaces out-of-band via ``emit_a2ui``.
+    a2ui: bool = False
     #: First-class declared structured-output target (DESIGN §13.11), a
     #: ``"module:Model"`` reference resolved when the structured-output middleware
     #: lands. The gate rejects it on an engine whose ``structured_output`` is
@@ -486,6 +540,9 @@ class AgentSpec(BaseModel):
     #: How to run this agent over live audio. Absent → the agent is text-only; see
     #: :class:`VoiceSpec`. Keys stay in the environment, so this block is safe to commit.
     voice: VoiceSpec | None = None
+    #: Cross-session long-term memory scoped per ``(tenant_id, user_id)``. Absent → no long-term
+    #: memory (conversation history lives only in the session checkpoint); see :class:`MemorySpec`.
+    memory: MemorySpec | None = None
     durability: Literal["none", "checkpoint", "workflow"] = "none"
     #: Where the agent's generated code runs (binds ``run_python``/``run_shell``).
     sandbox: SandboxSpec | None = None
@@ -495,11 +552,9 @@ class AgentSpec(BaseModel):
     # for a flush-timing knob — so the LangGraph engine picks the strongest flush mode
     # internally (``sync``) and never leaks the vendor's vocabulary into portable YAML.
 
-    # NOTE: ``memory`` / ``guardrails`` / ``auth`` blocks are deliberately absent
-    # here. Per the grow-per-pillar rule they land with their own phases — memory
-    # (P08), guardrails (P07), auth (P04) — each carrying the validation and the
-    # engine wiring that makes the block real. Adding empty stubs now would be an
-    # over-claim the capability gate could not honour, so they are left out.
+    # NOTE: ``guardrails`` / ``auth`` blocks are deliberately absent here. Per the
+    # grow-per-pillar rule they land with their own phases, each carrying the validation and
+    # engine wiring that makes the block real.
 
     @model_validator(mode="after")
     def _check_coherence(self) -> AgentSpec:

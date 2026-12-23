@@ -22,8 +22,7 @@ from __future__ import annotations
 
 import asyncio
 import time
-from collections.abc import AsyncIterator, Iterator
-from contextlib import contextmanager
+from collections.abc import AsyncIterator
 
 from agentship.context import Caller
 from agentship.observability import SpanKind, semconv
@@ -57,6 +56,16 @@ class VoiceTurn:
         self.agent = agent
         self.caller = caller
         self.session_id = session_id
+        #: The open ``voice.session`` span this turn's spans nest under, set by whoever opened
+        #: the session. Pipecat runs every processor in its own task, so contextvar activation
+        #: cannot carry the parent across — the handle itself is what crosses.
+        self.session_span = None
+        self._span_handle = None
+        self._llm_done = False
+        #: When false (no adapter hosting this turn), the span closes at the end of the model
+        #: stream — there is no speaker to wait for. A framework adapter sets this true (see
+        #: ``PipecatAdapter.host``), taking responsibility for closing at end-of-speech.
+        self._span_retained = False
         #: What the human actually said this turn, as STT heard it. Recorded because it is the
         #: input the answer has to be judged against — a wrong answer to a misheard question is
         #: an STT problem, and without this the two are indistinguishable in a log.
@@ -107,7 +116,8 @@ class VoiceTurn:
         # the voice turn becomes the root of the trace. Nothing else changes: the inner tree is
         # the same one a REST call produces, which is the point — the agent is identical, and the
         # trace should show that rather than describing voice as a different system.
-        with self._span() as span:
+        self._open_span()
+        try:
             async for event in self.agent.stream(
                 text, caller=self.caller, session_id=self.session_id
             ):
@@ -120,8 +130,20 @@ class VoiceTurn:
                     self.trace.llm_ttft_ms = (time.monotonic() - started) * 1000
                 self.generated.append(chunk)
                 yield chunk
-            self.trace.llm_total_ms = (time.monotonic() - started) * 1000
-            self._stamp(span)
+        except (GeneratorExit, asyncio.CancelledError):
+            # Abandoned mid-stream (barge-in). An adapter-retained span stays open — the
+            # adapter's ``interrupted``/``finish`` closes it once it knows how much of the
+            # reply actually played. Bare, there is no adapter coming: close it here.
+            if not self._span_retained:
+                self.finish(cancelled=True)
+            raise
+        self.trace.llm_total_ms = (time.monotonic() - started) * 1000
+        self._llm_done = True
+        if not self._span_retained:
+            self.finish()
+        # With an adapter the span does NOT close here: the turn is not over when the model stops
+        # writing, it is over when the speaker stops speaking. The adapter calls ``finish`` at
+        # end-of-speech (or barge-in), when tts_ms/ttfa_ms and the spoken text exist to be stamped.
 
     def _reset(self) -> None:
         """Clear everything that belongs to one utterance, keeping the session's identity.
@@ -147,13 +169,17 @@ class VoiceTurn:
         started would itself be a lie about what happened.
         """
         if not self.spoken:
+            self.finish(cancelled=True)
             return False
         amend = getattr(self.agent, "amend_history", None)
         if amend is None:
+            self.finish(cancelled=True)
             return False
-        return await amend(
+        changed = await amend(
             self.transcript(interrupted=True), caller=self.caller, session_id=self.session_id
         )
+        self.finish(cancelled=True)
+        return changed
 
     @property
     def _config(self):
@@ -165,38 +191,80 @@ class VoiceTurn:
         """
         return getattr(getattr(self.agent, "spec", None), "voice", None)
 
-    @contextmanager
-    def _span(self) -> Iterator[object]:
-        """Open this turn's ``voice.turn`` span, or yield a no-op when tracing is off.
+    def _open_span(self):
+        """Open this turn's ``voice.turn`` span manually, returning a handle or the no-op.
 
-        A barge-in closes the span **cleanly**, not as an error. Abandoning the reply raises
-        ``GeneratorExit``/``CancelledError`` through this block, and letting that reach the
-        observer would mark every interrupted turn as failed — so a conversation where the human
-        interrupts normally, which is the whole point of barge-in, would read as a wall of errors
-        and bury the turns that genuinely broke. The interruption is recorded as an attribute
-        instead, where it belongs.
-
-        Fail-open throughout (§4.7): if there is no observer, or opening the span fails, the turn
-        runs untraced rather than not at all.
+        Manual rather than a context manager because the span's lifetime does not match any
+        single function's: it opens when the model starts answering and closes when the speaker
+        finishes — two events the framework reports to different methods. ``start_span``/``end``
+        is the pair the observer port provides for exactly this shape. Opening also closes any
+        span the previous turn left open (a turn whose end-of-speech never arrived), so a leaked
+        span can never outlive the utterance after the one that leaked it.
         """
+        self._close_open_span()
         observer = getattr(self.agent, "observer", None)
         if observer is None:
-            yield _UNTRACED
-            return
-        manager = observer.span(semconv.SPAN_VOICE_TURN, SpanKind.INTERNAL, self._span_attrs())
-        span = manager.__enter__()
+            self._span_handle = None
+            return _UNTRACED
         try:
-            yield span
-        except BaseException as exc:
-            if isinstance(exc, GeneratorExit | asyncio.CancelledError):
-                span.set_attribute(semconv.AS_VOICE_CANCELLED, True)
-                self._stamp(span)
-                manager.__exit__(None, None, None)
-            else:
-                manager.__exit__(type(exc), exc, exc.__traceback__)
-            raise
-        else:
-            manager.__exit__(None, None, None)
+            # Parented to the session span EXPLICITLY: Pipecat runs each processor in its own
+            # task, and contextvar activation does not cross task boundaries — the ambient
+            # span in this task is whatever happened to be open when it was copied, which is
+            # how a turn once ended up nested under the VAD span of its own utterance.
+            handle = observer.start_span(
+                semconv.SPAN_VOICE_TURN,
+                SpanKind.INTERNAL,
+                self._span_attrs(),
+                parent=self.session_span,
+            )
+        except Exception:  # noqa: BLE001 - fail-open, §4.7
+            self._span_handle = None
+            return _UNTRACED
+        self._span_handle = handle
+        return handle
+
+    def _close_open_span(self) -> None:
+        """End the currently open turn span if there is one."""
+        handle = getattr(self, "_span_handle", None)
+        if handle is not None:
+            try:
+                handle.end()
+            except Exception:  # noqa: BLE001
+                pass
+            self._span_handle = None
+
+    def finish(self, *, cancelled: bool = False, extra_attrs: dict | None = None) -> None:
+        """Close this turn's span, stamping the final timings, transcript and media.
+
+        Called by an adapter at end-of-speech (the TTS pipeline reports the bot stopped) or at
+        barge-in (``cancelled=True``). Everything a trace reader wants — how long until sound,
+        what was actually heard, the audio itself — only exists at this moment, which is the
+        whole reason the span outlives the model stream. A turn whose adapter never calls this
+        is closed by the next turn's ``_open_span``, so spans cannot leak across a conversation.
+        """
+        handle = getattr(self, "_span_handle", None)
+        if handle is None:
+            # No turn span — the greeting and any out-of-turn speech have none — but their
+            # media still belongs on the trace. The session span is open for the whole call,
+            # so the references land there instead of the blobs orphaned in the store.
+            if extra_attrs and self.session_span is not None:
+                try:
+                    self.session_span.set_attributes(
+                        {k: v for k, v in extra_attrs.items() if v is not None}
+                    )
+                except Exception:  # noqa: BLE001
+                    pass
+            return
+        if cancelled:
+            handle.set_attribute(semconv.AS_VOICE_CANCELLED, True)
+        if extra_attrs:
+            handle.set_attributes({k: v for k, v in extra_attrs.items() if v is not None})
+        self._stamp(handle)
+        try:
+            handle.end()
+        except Exception:  # noqa: BLE001
+            pass
+        self._span_handle = None
 
     def _span_attrs(self) -> dict[str, object]:
         """Return the opening attributes for the turn span: who is listening and speaking.
@@ -205,18 +273,33 @@ class VoiceTurn:
         mid-way — still says which providers it was using. The stack is four vendors deep and the
         one at fault is never obvious from the outside.
         """
+        attrs: dict[str, object] = {}
+        # The thread/caller identity every other trace in the system carries. Without it a voice
+        # turn is an orphan — no Opik thread groups the call, and voice turns cannot join the
+        # same user's chat history in one conversation view.
+        if self.session_id:
+            attrs[semconv.THREAD_ID] = self.session_id
+        caller = self.caller
+        if caller is not None:
+            from agentship.observability.phi import hashed_user_id
+
+            attrs[semconv.AS_USER_ID] = hashed_user_id(caller.user_id)
+            attrs[semconv.AS_TENANT_ID] = caller.tenant_id
         config = self._config
         if config is None:
-            return {}
-        return {
-            semconv.AS_VOICE_FRAMEWORK: config.framework,
-            semconv.AS_VOICE_STT: config.stt,
-            semconv.AS_VOICE_STT_MODEL: config.stt_model,
-            semconv.AS_VOICE_TTS: config.tts,
-            semconv.AS_VOICE_TTS_MODEL: config.tts_model,
-            semconv.AS_VOICE_VOICE_ID: config.voice_id,
-            semconv.AS_VOICE_LANGUAGE: config.language,
-        }
+            return attrs
+        attrs.update(
+            {
+                semconv.AS_VOICE_FRAMEWORK: config.framework,
+                semconv.AS_VOICE_STT: config.stt,
+                semconv.AS_VOICE_STT_MODEL: config.stt_model,
+                semconv.AS_VOICE_TTS: config.tts,
+                semconv.AS_VOICE_TTS_MODEL: config.tts_model,
+                semconv.AS_VOICE_VOICE_ID: config.voice_id,
+                semconv.AS_VOICE_LANGUAGE: config.language,
+            }
+        )
+        return attrs
 
     def _stamp(self, span) -> None:
         """Write this turn's latency trace and transcript onto ``span``.
@@ -226,7 +309,7 @@ class VoiceTurn:
 
         Content is gated on the observer's ``capture_content`` — a transcript is as sensitive as
         a prompt, so it rides the same PHI switch rather than a second one nobody would remember
-        to set.
+        to set. Redacted like every other captured payload.
         """
         trace = self.trace
         span.set_attributes(
@@ -241,15 +324,18 @@ class VoiceTurn:
         worst = trace.biggest_contributor()
         if worst is not None:
             span.set_attribute(semconv.AS_VOICE_SLOWEST_STAGE, worst[0])
-        if getattr(getattr(self.agent, "observer", None), "capture_content", False):
+        capture = getattr(getattr(self.agent, "observer", None), "capture_content", False)
+        if capture:
+            from agentship.observability import redact_pii
+
             if self.heard:
-                span.set_attribute(semconv.OI_INPUT_VALUE, self.heard)
+                span.set_attribute(semconv.OI_INPUT_VALUE, redact_pii(self.heard))
             # What was SPOKEN, falling back to what was generated when nothing is confirmed yet.
             # The distinction matters on an interrupted turn: the trace should show what the
             # human heard, which is the only version of the answer that actually existed.
             said = "".join(self.spoken) or "".join(self.generated)
             if said:
-                span.set_attribute(semconv.OI_OUTPUT_VALUE, said)
+                span.set_attribute(semconv.OI_OUTPUT_VALUE, redact_pii(said))
 
     def confirm_spoken(self, chunk: str) -> None:
         """Record that ``chunk`` actually reached the speaker.

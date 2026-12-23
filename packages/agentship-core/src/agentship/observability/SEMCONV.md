@@ -1,7 +1,13 @@
 # AgentShip Observability — Semantic Conventions (frozen contract)
 
-**Version:** `0.2.0` · **Owner:** Phase 07 (Observability) · **Consumers:** P12 (evals), P13 (audit)
+**Version:** `0.3.0` · **Owner:** Phase 07 (Observability) · **Consumers:** P12 (evals), P13 (audit)
 
+> **0.3.0** adds the service-boundary spans (`http.request`, `ws.session`), the voice session and
+> stage spans (`voice.session`, `voice.vad`, `voice.asr`, `voice.tts`, `voice.greeting`), voice
+> cost keys, the tool soft-error key, and the media-reference contract (§2.5). Recognition and
+> synthesis ARE spans now — the 0.2.0 note below is historical. Every earlier name and key is
+> unchanged; a 0.2.0 reader keeps working.
+>
 > **0.2.0** adds the voice span and its attributes (§1, §2.4). Additive only — every 0.1.0 name
 > and key is unchanged, so a reader pinned to 0.1.0 keeps working and simply sees a span it does
 > not recognise.
@@ -108,6 +114,7 @@ stage, measured at the frame boundaries we genuinely observe.
 | `agentship.user.id` | `AS_USER_ID` | root — **salted hash only** (§4) |
 | `agentship.tool.idempotent` | `AS_TOOL_IDEMPOTENT` | tool |
 | `agentship.tool.mcp_server` | `AS_TOOL_MCP_SERVER` | tool |
+| `agentship.tool.soft_error` | `AS_TOOL_SOFT_ERROR` | tool — a returned `{"error": ...}` payload |
 | `agentship.replay.request_hash` | `AS_REPLAY_REQUEST_HASH` | model (§5) |
 
 ### 2.4 Voice (`agentship.voice.*`, §4.11)
@@ -131,10 +138,49 @@ model calls and say nothing about recognition, synthesis or turn-taking.
 | `agentship.voice.tts.ms` | `AS_VOICE_TTS_MS` | first text → first audio |
 | `agentship.voice.ttfa.ms` | `AS_VOICE_TTFA_MS` | **the budget** — silence → first audio, < 850ms + `endpoint_silence_ms` |
 | `agentship.voice.slowest_stage` | `AS_VOICE_SLOWEST_STAGE` | what to optimise next |
+| `agentship.voice.stt.cost_usd` | `AS_VOICE_STT_COST_USD` | estimated recognition cost |
+| `agentship.voice.tts.cost_usd` | `AS_VOICE_TTS_COST_USD` | estimated synthesis cost |
+| `agentship.voice.stt.audio_ms` | `AS_VOICE_STT_AUDIO_MS` | utterance duration recognised |
+| `agentship.voice.tts.audio_ms` | `AS_VOICE_TTS_AUDIO_MS` | audio duration synthesised |
+| `agentship.voice.tts.chars` | `AS_VOICE_TTS_CHARS` | characters synthesised |
+
+### 2.5 Media references (`agentship.media.*`, §4.13)
+
+Media bytes never ride a span. When `capture_media` is `reference` or `attachment`, the bytes go to
+the deployment's media sink and the span carries only the reference — grouped by role (`in`/`out`),
+e.g. `agentship.media.in.uri`:
+
+| Key suffix | Notes |
+|---|---|
+| `.uri` | store-native location (`container/blob`); never a signed URL |
+| `.mime_type` | |
+| `.bytes` | non-PHI sizing, safe at any capture level |
+| `.duration_ms` | audio/video only |
+| `.sha256` | integrity |
+| `.storage` | sink kind (`azure-blob`, …) — how a reader resolves the URI |
+
+`capture_media`: `none` (default) captures nothing; `reference` stores and references;
+`attachment` additionally uploads to the trace backend where it supports native attachments
+(Opik does). Media is as sensitive as content, so the gate is independent of `capture_content`.
+
+The service boundary spans `http.request` / `ws.session` carry OTel HTTP convention keys
+(`http.request.method`, `url.path`, `http.response.status_code`); the voice session span carries
+the thread/caller identity plus the voice provider keys above.
 
 The spoken text is content, so it rides the existing `input.value` / `output.value` keys under the
 same `capture_content` gate as every other span — a transcript is exactly as sensitive as a prompt,
 and inventing a second pair of keys would mean a second gate to get wrong.
+
+### 2.5 Long-term memory
+
+Emitted on `memory.recall` and `memory.write` spans. Record content and queries are PHI-gated on
+`capture_content` via `input.value` / `output.value`.
+
+| Key | Constant | Notes |
+|---|---|---|
+| `agentship.memory.store` | `AS_MEMORY_STORE` | `"memory"` \| `"postgres"` |
+| `agentship.memory.count` | `AS_MEMORY_COUNT` | records recalled or written |
+| `agentship.memory.limit` | `AS_MEMORY_LIMIT` | requested recall limit (`memory.recall`) |
 
 ## 3. `TraceView` read-port (§4.9)
 

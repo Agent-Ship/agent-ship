@@ -10,19 +10,28 @@ re-raised, never hidden. The contextvar is always put back when the turn ends.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import uuid
 from collections.abc import AsyncIterator, Sequence
 from typing import TYPE_CHECKING, Any
 
 from .context import Caller, RunContext, RunMode, current_run
-from .engines.base import ENGINES, Event, Result, ResumeToken, assert_spec_supported
+from .engines.base import (
+    ENGINES,
+    Event,
+    Result,
+    ResumeToken,
+    assert_parts_supported,
+    assert_spec_supported,
+)
 from .errors import CapabilityError, EngineNotFoundError, ResumeError, SpecError
 from .observability import (
     NoOpObserver,
     Observer,
     SpanKind,
     current_observer,
+    redact_pii,
     resolve_observer,
     semconv,
     tracing_callback_installed,
@@ -167,6 +176,7 @@ class RunnableAgent:
         session_id: str | None = None,
         middlewares: Sequence[Middleware] = (),
         model: str | None = None,
+        parts: list | None = None,
     ) -> Result:
         """Run one turn and return a :class:`Result`.
 
@@ -220,15 +230,40 @@ class RunnableAgent:
             ) as root:
                 ctx.trace_id = observer.current_trace_id()
                 # What the user asked, on the trace's top row. Without it the first thing a
-                # reader looks for — the question — is absent from the root span.
-                if getattr(observer, "capture_content", False):
-                    root.set_attribute(semconv.OI_INPUT_VALUE, ctx.input_text)
+                # reader looks for — the question — is absent from the root span. Redacted like
+                # every other captured payload: the PHI gate is meaningless if the root span
+                # bypasses it while the model spans honour it.
+                capture = getattr(observer, "capture_content", False)
+                if capture:
+                    redacted_input = redact_pii(ctx.input_text)
+                    root.set_attribute(semconv.OI_INPUT_VALUE, redacted_input)
+                    if not nested:
+                        _stamp_trace_root(observer, semconv.OI_INPUT_VALUE, redacted_input)
                 try:
                     for mw in pipeline:
                         await mw.on_request(ctx)
-                    result = await self.engine.run(self.compiled, ctx.input_text, ctx)
+                    if parts:
+                        assert_parts_supported(self.engine.capabilities, parts)
+                        result = await self.engine.run(
+                            self.compiled, ctx.input_text, ctx, parts=parts
+                        )
+                    else:
+                        # A text-only turn calls the engine exactly as before — engines that
+                        # predate parts never see the keyword, so nothing breaks downstream.
+                        result = await self.engine.run(self.compiled, ctx.input_text, ctx)
+                    updates: dict[str, Any] = {}
+                    if ctx.a2ui_messages and not result.a2ui:
+                        updates["a2ui"] = list(ctx.a2ui_messages)
+                    if ctx.mcp_apps and not result.mcp_apps:
+                        updates["mcp_apps"] = list(ctx.mcp_apps)
+                    if updates:
+                        result = result.model_copy(update=updates)
                     for mw in reversed(pipeline):
                         result = await mw.on_response(ctx, result)
+                except (asyncio.CancelledError, GeneratorExit):
+                    # Abandoned, not failed: a barge-in or disconnect is the system working.
+                    root.set_attribute(semconv.AS_STATUS, "cancelled")
+                    raise
                 except BaseException as exc:
                     # Catch BaseException (not just Exception) so cancellation/timeout is
                     # observable by on_error; it is re-raised (through the span, which marks
@@ -238,8 +273,11 @@ class RunnableAgent:
                     raise
                 root.set_attribute(semconv.AS_STATUS, "ok")
                 # And what it finally answered, so the top row shows the whole turn.
-                if getattr(observer, "capture_content", False) and result.output is not None:
-                    root.set_attribute(semconv.OI_OUTPUT_VALUE, str(result.output))
+                if capture and result.output is not None:
+                    redacted_output = redact_pii(str(result.output))
+                    root.set_attribute(semconv.OI_OUTPUT_VALUE, redacted_output)
+                    if not nested:
+                        _stamp_trace_root(observer, semconv.OI_OUTPUT_VALUE, redacted_output)
                 return result
         finally:
             # ``run``'s set/reset share a frame, so reset is valid here; guard it
@@ -336,6 +374,7 @@ class RunnableAgent:
         user_id: str = "anonymous",
         session_id: str | None = None,
         model: str | None = None,
+        parts: list | None = None,
     ) -> AsyncIterator[Event]:
         """Stream events for one turn (allowed only if the engine declares streaming).
 
@@ -365,20 +404,47 @@ class RunnableAgent:
                 semconv.agent_span(ctx.agent_name), SpanKind.AGENT, self._root_attrs(ctx)
             ) as root:
                 ctx.trace_id = self.observer.current_trace_id()
+                capture = getattr(self.observer, "capture_content", False)
+                stream_nested = previous_observer is not None
+                if capture:
+                    redacted_input = redact_pii(ctx.input_text)
+                    root.set_attribute(semconv.OI_INPUT_VALUE, redacted_input)
+                    if not stream_nested:
+                        _stamp_trace_root(self.observer, semconv.OI_INPUT_VALUE, redacted_input)
+                output_parts: list[str] = []
                 try:
                     for mw in self.middlewares:
                         await mw.on_request(ctx)
-                    async for event in self.engine.stream(self.compiled, ctx.input_text, ctx):
+                    if parts:
+                        assert_parts_supported(self.engine.capabilities, parts)
+                        events = self.engine.stream(self.compiled, ctx.input_text, ctx, parts=parts)
+                    else:
+                        events = self.engine.stream(self.compiled, ctx.input_text, ctx)
+                    async for event in events:
+                        if (
+                            capture
+                            and event.type in ("content", "token")
+                            and isinstance(event.data, str)
+                        ):
+                            output_parts.append(event.data)
                         yield event
-                except GeneratorExit:
-                    # The caller stopped early (disconnect / break / GC). Not a failure, so
-                    # on_error is not fired and the span stays "ok"; context is still restored.
+                except (GeneratorExit, asyncio.CancelledError):
+                    # The caller stopped early (disconnect / break / GC / barge-in). Not a
+                    # failure, so on_error is not fired; the span is marked cancelled so an
+                    # interrupted turn never reads as a crash — but it IS marked, because a
+                    # trace reader should be able to tell a finished answer from a cut-off one.
+                    root.set_attribute(semconv.AS_STATUS, "cancelled")
                     raise
                 except BaseException as exc:
                     root.set_attribute(semconv.AS_STATUS, "error")
                     await _run_error_hooks(self.middlewares, ctx, exc)
                     raise
                 root.set_attribute(semconv.AS_STATUS, "ok")
+                if capture and output_parts:
+                    redacted_output = redact_pii("".join(output_parts))
+                    root.set_attribute(semconv.OI_OUTPUT_VALUE, redacted_output)
+                    if not stream_nested:
+                        _stamp_trace_root(self.observer, semconv.OI_OUTPUT_VALUE, redacted_output)
         finally:
             current_run.set(previous)  # put the caller's previous run back; never raises
             current_observer.set(previous_observer)
@@ -416,6 +482,23 @@ class RunnableAgent:
             "", caller=_caller_for(caller, user_id), session_id=session_id, mode=RunMode.INVOKE
         )
         return await amend(self.compiled, ctx, text)
+
+
+def _stamp_trace_root(observer: Any, key: str, value: str) -> None:
+    """Copy a root-span capture onto the trace's boundary root, when the observer supports it.
+
+    Opik builds a thread's preview from the trace root's input/output, and the root is the
+    service boundary span — without this the preview shows request metadata instead of the
+    conversation. Only the outermost run stamps (a sub-agent's input is the dispatching tool's
+    arguments, not the user's message).
+    """
+    stamp = getattr(observer, "stamp_trace_root", None)
+    if stamp is None:
+        return
+    try:
+        stamp(key, value)
+    except Exception:  # noqa: BLE001 - observability never breaks the run
+        pass
 
 
 def _resolve_code_spec(spec: AgentSpec) -> tuple[AgentSpec, Any]:

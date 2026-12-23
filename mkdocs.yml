@@ -106,7 +106,9 @@ nav:
       - Service & security: capabilities/service-and-security.md
       - Voice: capabilities/voice.md
       - Durable resume: capabilities/durable-resume.md
+      - Memory (short- & long-term): capabilities/memory.md
       - Agent gateway / A2A: capabilities/agent-gateway-a2a.md
+      - Generative UI (A2UI & MCP Apps): capabilities/generative-ui.md
       - Verify & conformance: capabilities/verify-and-conformance.md
       - Sandboxes: capabilities/sandboxes.md
   - Decisions:

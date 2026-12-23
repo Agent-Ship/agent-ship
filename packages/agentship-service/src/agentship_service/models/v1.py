@@ -40,6 +40,8 @@ StreamEventType = Literal[
     "token",
     "content",
     "reasoning",
+    "a2ui",
+    "mcp_app",
     "tool_call",
     "tool_result",
     "guard",
@@ -71,6 +73,11 @@ class InvokeRequest(BaseModel):
     )
     overrides: TurnOverrides | None = Field(
         default=None, description="Per-turn experiment knobs. Never changes the agent's spec."
+    )
+    assets: list[str] = Field(
+        default_factory=list,
+        description="Asset ids (from POST /v1/assets) attached to this turn, e.g. images "
+        "for a vision-capable agent. References only — bytes never ride the turn payload.",
     )
 
 
@@ -168,6 +175,8 @@ class InvokeResponse(BaseModel):
     agent: str
     session_id: str
     output: Any = None
+    a2ui: list[dict[str, Any]] = Field(default_factory=list)
+    mcp_apps: list[dict[str, Any]] = Field(default_factory=list)
     resume_token: dict | None = None
     paused: bool = False
     interrupt: dict | None = None

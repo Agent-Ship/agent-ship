@@ -40,8 +40,23 @@ from ._common import (
     resolve_agent,
     sse,
 )
+from .assets import resolve_asset_refs
 
 router = APIRouter(prefix="/v1/agents", tags=["agents"])
+
+
+async def _parts_for(body: InvokeRequest, caller: Caller) -> list | None:
+    """Build the turn's image parts from its asset ids, or ``None`` for a text-only turn.
+
+    Tenant-checked resolution happens here — at the API boundary — so the engine receives
+    references that are already proven to belong to the caller.
+    """
+    if not body.assets:
+        return None
+    from agentship.parts import ImagePart
+
+    refs = await resolve_asset_refs(body.assets, caller)
+    return [ImagePart(asset=ref) for ref in refs]
 
 
 #: One line per served turn, so a running deployment shows what an agent actually did — not
@@ -63,6 +78,8 @@ def _invoke_response(
         agent=name,
         session_id=session_id,
         output=result.output,
+        a2ui=list(result.a2ui),
+        mcp_apps=list(result.mcp_apps),
         resume_token=result.resume_token.model_dump() if result.resume_token else None,
         # The engine reports the pause on Result.interrupt — it is the only thing that knows.
         # This used to infer it from "no output", which reported any pause that had already
@@ -123,11 +140,13 @@ async def invoke(
     session_id = body.session_id or uuid.uuid4().hex
     started = time.monotonic()
     with log_turn("invoke", name, caller, session_id):
+        parts = await _parts_for(body, caller)
         result = await agent.run(
             body.input,
             caller=caller,
             session_id=session_id,
             model=body.overrides.model if body.overrides else None,
+            parts=parts,
         )
     # A non-streaming turn has no first-token moment distinct from its last: the client waits
     # for the whole reply, so ttft and total are the same wait and only one is reported.
@@ -204,8 +223,9 @@ async def stream(
         paused: dict | None = None
         override = body.overrides.model if body.overrides else None
         try:
+            parts = await _parts_for(body, caller)
             async for event in agent.stream(
-                body.input, caller=caller, session_id=session_id, model=override
+                body.input, caller=caller, session_id=session_id, model=override, parts=parts
             ):
                 # The first frame carrying words is the moment the wait ends for a reader, so
                 # that is what ttft measures — not the first frame of any kind, which would

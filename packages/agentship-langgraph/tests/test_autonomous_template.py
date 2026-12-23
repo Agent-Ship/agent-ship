@@ -79,7 +79,7 @@ def test_autonomous_template_calls_create_deep_agent(fake_model, monkeypatch):
             prompt="be autonomous",
         )
     )
-    assert calls["model"] is fake_model
+    assert getattr(calls["model"], "inner", calls["model"]) is fake_model
     assert calls["system_prompt"] == "be autonomous"
 
 

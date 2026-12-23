@@ -15,6 +15,8 @@ import asyncio
 import logging
 
 from agentship.context import Caller
+from agentship.observability import SpanKind, semconv
+from agentship.observability.phi import hashed_user_id
 
 from .pipeline import build_pipecat_pipeline
 from .turn import VoiceTurn
@@ -104,7 +106,8 @@ async def run_browser_session(websocket, agent, caller: Caller, sample_rate: int
         # "broken", and the usual response to that ambiguity is to hang up.
         await _greet(worker, spec.voice.greeting)
 
-    await serve_until_done(runner.run(), spec.voice.max_session_seconds, spec.name)
+    with voice_session(turn):
+        await serve_until_done(runner.run(), spec.voice.max_session_seconds, spec.name)
 
 
 async def serve_until_done(session, limit: int | None, agent_name: str) -> None:
@@ -143,3 +146,48 @@ async def _greet(worker, greeting: str) -> None:
     await worker.queue_frames(
         [LLMFullResponseStartFrame(), TextFrame(greeting), LLMFullResponseEndFrame()]
     )
+
+
+from collections.abc import Iterator  # noqa: E402
+from contextlib import contextmanager  # noqa: E402
+
+
+@contextmanager
+def voice_session(turn: VoiceTurn) -> Iterator[object]:
+    """Open the ``voice.session`` span for the call ``turn`` belongs to; close at disconnect.
+
+    A voice call is one session with many turns — without this root each ``voice.turn`` opens
+    its own trace and nothing reads as one conversation. The handle is recorded on the turn as
+    ``session_span`` because Pipecat's processor tasks do not share contextvars: the explicit
+    handle is the parenting mechanism, not a convenience. Fail-open throughout (§4.7).
+    """
+    observer = getattr(turn.agent, "observer", None)
+    if observer is None:
+        yield None
+        return
+    attrs: dict[str, object] = {}
+    if turn.session_id:
+        attrs[semconv.THREAD_ID] = turn.session_id
+    caller = turn.caller
+    if caller is not None:
+        attrs[semconv.AS_USER_ID] = hashed_user_id(caller.user_id)
+        attrs[semconv.AS_TENANT_ID] = caller.tenant_id
+    config = getattr(getattr(turn.agent, "spec", None), "voice", None)
+    if config is not None:
+        attrs[semconv.AS_VOICE_FRAMEWORK] = config.framework
+        attrs[semconv.AS_VOICE_STT] = config.stt
+        attrs[semconv.AS_VOICE_TTS] = config.tts
+    try:
+        handle = observer.start_span(semconv.SPAN_VOICE_SESSION, SpanKind.INTERNAL, attrs)
+    except Exception:  # noqa: BLE001 - fail-open, §4.7
+        yield None
+        return
+    turn.session_span = handle
+    try:
+        yield handle
+    finally:
+        turn.session_span = None
+        try:
+            handle.end()
+        except Exception:  # noqa: BLE001
+            pass
