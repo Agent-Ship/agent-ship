@@ -12,7 +12,7 @@ The format is loosely based on [Keep a Changelog](https://keepachangelog.com).
 page and this file cannot drift. A tag whose version has no section here **fails the release
 before anything is published** — see [Releasing](RELEASING.md#release-notes).
 
-Work in progress accumulates under `## [0.0.5] — 2026-12-23`; cutting a release renames that heading to
+Work in progress accumulates under `## [Unreleased]`; cutting a release renames that heading to
 the version and dates it. Entries within a release are grouped by delivery phase, which is how
 they were written before the project cut tagged releases.
 
@@ -21,7 +21,7 @@ they were written before the project cut tagged releases.
      finished (P02/P03/P04/P11 done 2026-08-28). From here on, an entry lands WITH its phase as a
      DoD gate. See the phase-number note at the bottom. -->
 
-## [Unreleased]
+## [0.0.5] — 2026-12-23
 
 ### Fixed
 - **Opik trace readers see the conversation again, not plumbing.** Opik's OTLP ingest files any
