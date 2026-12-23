@@ -289,6 +289,10 @@ def _build_processors(turn: VoiceTurn, clock: _TurnClock):
                             semconv.AS_VOICE_STT_COST_USD: stt_cost_usd(
                                 getattr(self._turn._config, "stt", None), audio_ms
                             ),
+                            semconv.GEN_AI_USAGE_COST: stt_cost_usd(
+                                getattr(self._turn._config, "stt", None), audio_ms
+                            ),
+                            semconv.OPIK_SPAN_TYPE: "general",
                         }
                     )
                     asr_span.end()
@@ -487,6 +491,10 @@ def _build_processors(turn: VoiceTurn, clock: _TurnClock):
                             semconv.AS_VOICE_TTS_COST_USD: tts_cost_usd(
                                 getattr(self._turn._config, "tts", None), chars
                             ),
+                            semconv.GEN_AI_USAGE_COST: tts_cost_usd(
+                                getattr(self._turn._config, "tts", None), chars
+                            ),
+                            semconv.OPIK_SPAN_TYPE: "general",
                         }
                     )
                     tts_span.end()
