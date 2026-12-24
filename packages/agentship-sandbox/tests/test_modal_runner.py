@@ -9,7 +9,7 @@ import pytest
 from agentship.spec import SandboxSpec
 from agentship_sandbox import build_runner
 from agentship_sandbox.conformance import verify_runner
-from agentship_sandbox_modal.runner import ModalRunner
+from agentship_sandbox.runners.modal import ModalRunner
 
 
 class _Stream:
@@ -94,7 +94,7 @@ def test_the_entry_point_resolves() -> None:
 
 def test_create_blocks_network_and_carries_no_host_env(monkeypatch) -> None:
     monkeypatch.setattr(
-        "agentship_sandbox_modal.runner.ModalRunner._modal", lambda self: _fake_modal()
+        "agentship_sandbox.runners.modal.ModalRunner._modal", lambda self: _fake_modal()
     )
     _Sandbox.created.clear()
     result = asyncio.run(build_runner(SPEC).run_python("print(6*7)"))
@@ -106,7 +106,7 @@ def test_create_blocks_network_and_carries_no_host_env(monkeypatch) -> None:
 
 def test_bridge_network_stays_open_and_gpu_passes_through(monkeypatch) -> None:
     monkeypatch.setattr(
-        "agentship_sandbox_modal.runner.ModalRunner._modal", lambda self: _fake_modal()
+        "agentship_sandbox.runners.modal.ModalRunner._modal", lambda self: _fake_modal()
     )
     _Sandbox.created.clear()
     spec = SPEC.model_copy(update={"network": "bridge", "options": {"gpu": "T4", "region": "eu"}})
@@ -117,7 +117,7 @@ def test_bridge_network_stays_open_and_gpu_passes_through(monkeypatch) -> None:
 
 def test_stdin_eof_closes_even_for_empty_input(monkeypatch) -> None:
     monkeypatch.setattr(
-        "agentship_sandbox_modal.runner.ModalRunner._modal", lambda self: _fake_modal()
+        "agentship_sandbox.runners.modal.ModalRunner._modal", lambda self: _fake_modal()
     )
     proc_kwargs: list = []
     original_exec = _Sandbox.exec

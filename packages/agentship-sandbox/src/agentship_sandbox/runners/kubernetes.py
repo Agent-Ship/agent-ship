@@ -10,8 +10,9 @@ import asyncio
 import uuid
 
 from agentship.spec import IsolationLevel
-from agentship_sandbox import ExecResult, Runner, SandboxUnavailable
 from pydantic import BaseModel, ConfigDict
+
+from agentship_sandbox import ExecResult, Runner, SandboxUnavailable
 
 GROUP = "agents.x-k8s.io"
 VERSION = "v1beta1"

@@ -64,9 +64,7 @@ jobs:
             -e 'packages/agentship-langgraph[autonomous,mcp,postgres]' \
             -e 'packages/agentship-service[serve,a2a]' \
             -e 'packages/agentship-observability[phoenix]' \
-            -e packages/agentship-sandbox \
-            -e packages/agentship-sandbox-modal \
-            -e packages/agentship-sandbox-k8s \
+            -e 'packages/agentship-sandbox[modal,k8s]' \
             -e packages/agentship-cli \
             -e packages/agentship-sdk \
             -e 'packages/agentship-voice[all]'
@@ -115,7 +113,7 @@ jobs:
         run: |
           for pkg in agentship-core agentship-memory agentship-langgraph agentship-service \
                      agentship-observability agentship-cli agentship-sdk \
-                     agentship-voice agentship-sandbox agentship-sandbox-modal agentship-sandbox-k8s; do
+                     agentship-voice agentship-sandbox; do
             python -m build --outdir dist "packages/$pkg"
           done
           ls -l dist
@@ -144,9 +142,7 @@ jobs:
             "$(resolve agentship_langgraph)[autonomous,mcp,postgres]" \
             "$(resolve agentship_service)[serve,a2a]" \
             "$(resolve agentship_observability)[phoenix]" \
-            "$(resolve agentship_sandbox)" \
-            "$(resolve agentship_sandbox_modal)" \
-            "$(resolve agentship_sandbox_k8s)" \
+            "$(resolve agentship_sandbox)[modal,k8s]" \
             "$(resolve agentship_cli)" \
             "$(resolve agentship_sdk)" \
             "$(resolve agentship_voice)[all]"
@@ -193,8 +189,6 @@ jobs:
             "$(resolve agentship_core)" \
             "$(resolve agentship_memory)" \
             "$(resolve agentship_sandbox)" \
-            "$(resolve agentship_sandbox_modal)" \
-            "$(resolve agentship_sandbox_k8s)" \
             "$(resolve agentship_langgraph)" \
             "$(resolve agentship_service)" \
             "$(resolve agentship_cli)" \

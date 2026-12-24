@@ -66,7 +66,8 @@ members:
 | `docker` + `runtime: kata-*` | `microvm` | hosts with Kata Containers |
 | `docker` + `isolation: container` | `container` | hosts without gVisor (shares the host kernel) |
 | `subprocess` | `process` | offline tests only; needs `network: bridge` |
-| `modal` (`agentship-sandbox-modal`) | `gvisor` | dev, evals and GPU jobs on Modal credits; needs `MODAL_TOKEN_ID`/`MODAL_TOKEN_SECRET` |
+| `modal` (`pip install agentship-sandbox[modal]`) | `gvisor` | dev, evals and GPU jobs on Modal credits; needs `MODAL_TOKEN_ID`/`MODAL_TOKEN_SECRET` |
+| `kubernetes` (`pip install agentship-sandbox[k8s]`) | the pod's RuntimeClass | agent-sandbox pods on your own cluster, the production path |
 
 The `docker` runner runs `docker run --rm` with a read-only root (only a `/tmp` tmpfs is
 writable), all capabilities dropped, `no-new-privileges`, the `nobody` user and pids/memory/CPU

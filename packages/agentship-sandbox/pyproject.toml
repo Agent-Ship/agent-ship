@@ -13,10 +13,19 @@ dependencies = [
     "agentship-core==0.0.5",
 ]
 
+# Backend SDKs ride as extras, so `pip install agentship-sandbox` stays light and a user
+# of one backend does not pay for the other: [modal] for Modal sandboxes, [k8s] for the
+# Kubernetes agent-sandbox runner.
+[project.optional-dependencies]
+modal = ["modal>=1.0"]
+k8s = ["kubernetes>=30.0"]
+
 # Runners are plugins: E2B, OpenSandbox or Kubernetes agent-sandbox register here with no core edit.
 [project.entry-points."agentship.sandbox_runners"]
 subprocess = "agentship_sandbox.runners.subprocess:SubprocessRunner"
 docker = "agentship_sandbox.runners.docker:DockerRunner"
+modal = "agentship_sandbox.runners.modal:ModalRunner"
+kubernetes = "agentship_sandbox.runners.kubernetes:KubernetesRunner"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/agentship_sandbox"]

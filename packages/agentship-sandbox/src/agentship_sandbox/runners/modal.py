@@ -9,8 +9,9 @@ import asyncio
 import os
 
 from agentship.spec import IsolationLevel
-from agentship_sandbox import ExecResult, Runner, SandboxUnavailable
 from pydantic import BaseModel, ConfigDict
+
+from agentship_sandbox import ExecResult, Runner, SandboxUnavailable
 
 #: Workspaces pinned to the retired 2024.10 builder reject image creation otherwise.
 _BUILDER_VERSION = "2025.06"

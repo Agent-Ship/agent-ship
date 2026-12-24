@@ -9,7 +9,7 @@ import pytest
 from agentship.spec import SandboxSpec
 from agentship_sandbox import build_runner
 from agentship_sandbox.conformance import verify_runner
-from agentship_sandbox_k8s.runner import _isolation_of, _k8s_memory
+from agentship_sandbox.runners.kubernetes import _isolation_of, _k8s_memory
 
 SPEC = SandboxSpec(runner="kubernetes", isolation="gvisor", timeout_s=10)
 
