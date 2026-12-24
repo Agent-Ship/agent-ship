@@ -13,11 +13,12 @@ from agentship.errors import CapabilityError
 from opentelemetry.sdk.trace.export import SpanProcessor
 
 from ..config import ObservabilityConfig
-from . import console, langfuse, langsmith, opik, phoenix
+from . import console, langfuse, langsmith, opik, otlp, phoenix
 
 #: Exporter name → builder. Keys must match ``config.ExporterName``.
 _BUILDERS: dict[str, Callable[[ObservabilityConfig], SpanProcessor]] = {
     "console": console.build,
+    "otlp": otlp.build,
     "phoenix": phoenix.build,
     "langfuse": langfuse.build,
     "langsmith": langsmith.build,

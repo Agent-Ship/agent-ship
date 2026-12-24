@@ -1,0 +1,34 @@
+{{- if .Values.kagent.enabled }}
+apiVersion: kagent.dev/v1alpha1
+kind: Agent
+metadata:
+  name: {{ include "agentship.fullname" . }}
+  labels:
+    {{- include "agentship.labels" . | nindent 4 }}
+spec:
+  description: {{ .Values.kagent.description | quote }}
+  type: BYO
+  byo:
+    deployment:
+      image: {{ include "agentship.image" . }}
+      env:
+        - name: PORT
+          value: {{ .Values.service.port | quote }}
+        - name: AGENTSHIP_DATA_DIR
+          value: /data
+        - name: AGENTSHIP_AGENTS_DIR
+          value: {{ .Values.agents.dir | quote }}
+        - name: AGENTSHIP_AUTH_PROVIDER
+          value: {{ .Values.auth.provider | quote }}
+      volumeMounts:
+        - name: data
+          mountPath: /data
+      volumes:
+        - name: data
+          {{- if .Values.persistence.enabled }}
+          persistentVolumeClaim:
+            claimName: {{ include "agentship.fullname" . }}-data
+          {{- else }}
+          emptyDir: {}
+          {{- end }}
+{{- end }}

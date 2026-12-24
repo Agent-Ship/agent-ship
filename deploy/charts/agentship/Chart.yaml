@@ -1,0 +1,15 @@
+apiVersion: v2
+name: agentship
+description: Self-hosted CNCF-first Kubernetes Helm chart for the AgentShip runtime service
+type: application
+version: 0.1.0
+appVersion: "0.0.4"
+home: https://github.com/Agent-Ship/agent-ship
+sources:
+  - https://github.com/Agent-Ship/agent-ship
+keywords:
+  - agentship
+  - agents
+  - a2a
+  - mcp
+  - cncf

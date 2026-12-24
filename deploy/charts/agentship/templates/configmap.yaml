@@ -1,0 +1,13 @@
+{{- if .Values.agents.inlineSpecs }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "agentship.fullname" . }}-agents
+  labels:
+    {{- include "agentship.labels" . | nindent 4 }}
+data:
+  {{- range $name, $content := .Values.agents.inlineSpecs }}
+  {{ $name }}: |-
+    {{- $content | nindent 4 }}
+  {{- end }}
+{{- end }}

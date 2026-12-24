@@ -1,0 +1,53 @@
+{{- $dbSecret := include "agentship.databaseSecretName" . -}}
+{{- if and .Values.migrations.enabled $dbSecret }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "agentship.fullname" . }}-migrate-{{ .Release.Revision }}
+  labels:
+    {{- include "agentship.labels" . | nindent 4 }}
+    app.kubernetes.io/component: migrations
+  annotations:
+    "helm.sh/hook": {{ .Values.migrations.hook | quote }}
+    "helm.sh/hook-weight": "0"
+    "helm.sh/hook-delete-policy": before-hook-creation
+spec:
+  backoffLimit: {{ .Values.migrations.backoffLimit }}
+  template:
+    metadata:
+      labels:
+        {{- include "agentship.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: migrations
+    spec:
+      restartPolicy: OnFailure
+      serviceAccountName: {{ include "agentship.serviceAccountName" . }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: migrate
+          image: {{ include "agentship.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command:
+            - agentship
+            - db
+            - upgrade
+            - --allow-migrations
+          env:
+            - name: AGENTSHIP_DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $dbSecret }}
+                  key: {{ include "agentship.databaseSecretKey" . }}
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}
+{{- end }}
