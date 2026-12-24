@@ -19,7 +19,7 @@ venv:
 install:
 	$(PIP) install -e packages/agentship-core -e packages/agentship-langgraph \
 		-e packages/agentship-service -e packages/agentship-cli \
-		-e packages/agentship-observability -e packages/agentship-sandbox -e packages/agentship-sandbox-modal -e packages/agentship-sandbox-k8s
+		-e packages/agentship-observability -e 'packages/agentship-sandbox[modal,k8s]'
 
 # Run the full offline test suite across every package + the conformance matrix.
 test:

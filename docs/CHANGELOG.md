@@ -23,6 +23,15 @@ they were written before the project cut tagged releases.
 
 ## [Unreleased]
 
+### Added
+- **Agent sandboxes: run an agent's generated code outside its process.** `agentship-sandbox`
+  ships the runner contract, the isolation check, the `run_python`/`run_shell` tools and a
+  conformance kit, with `subprocess` (offline tests) and `docker` (gVisor or Kata isolation,
+  read-only root, dropped capabilities) built in. The `modal` and `kubernetes` runners ride as
+  extras — `pip install agentship-sandbox[modal]` / `[k8s]` — so one backend's SDK is never
+  installed by a user of the other; further backends (E2B, OpenSandbox) register through the
+  `agentship.sandbox_runners` entry point with no core edit.
+
 ### Fixed
 - **A streamed reply no longer repeats every token twice.** `AssetResolvingChatModel` (the
   vision/image-asset wrapper added in 0.0.5) invoked the inner provider model's *public* stream,

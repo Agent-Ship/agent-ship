@@ -251,9 +251,7 @@ Several distributions, released together, one version. Install only what you nee
 | [`agentship-observability`](https://pypi.org/project/agentship-observability/) | The OpenTelemetry pipeline and its exporters |
 | [`agentship-cli`](https://pypi.org/project/agentship-cli/) | `agentship run`, `serve`, `verify`, `doctor`, `init` |
 | `agentship-voice` | The same agent over a live audio stream (Pipecat or LiveKit); first published with `0.0.3` |
-| `agentship-sandbox` | Runs an agent's generated code in an isolated runner (Docker + gVisor, or any `agentship.sandbox_runners` plugin) |
-| `agentship-sandbox-modal` | A `modal` sandbox runner: dev, evals and GPU jobs on Modal sandboxes |
-| `agentship-sandbox-k8s` | A `kubernetes` sandbox runner: agent-sandbox pods on your own cluster, the production path |
+| `agentship-sandbox` | Runs an agent's generated code in an isolated runner (Docker + gVisor; `modal` and `kubernetes` runners ship as `[modal]`/`[k8s]` extras, or any `agentship.sandbox_runners` plugin) |
 
 `agentship-core` imports no vendor library. That is what keeps the seams honest: the engine
 can be replaced without touching the kernel, and a conformance matrix fails the build if an

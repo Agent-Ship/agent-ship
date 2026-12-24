@@ -1,5 +1,5 @@
 ### Added
-- **A `kubernetes` sandbox runner (`agentship-sandbox-k8s`).** Each call is a fresh
+- **A `kubernetes` sandbox runner (`agentship-sandbox[k8s]`).** Each call is a fresh
   [`kubernetes-sigs/agent-sandbox`](https://github.com/kubernetes-sigs/agent-sandbox) `Sandbox`
   pod on your own cluster — the self-hosted production path. Isolation comes from the pod's
   `RuntimeClass` (`runsc` → gVisor by default, `kata-*` → microVM, unset → plain container);
