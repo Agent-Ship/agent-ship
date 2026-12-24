@@ -4,13 +4,13 @@ build-backend = "hatchling.build"
 
 [project]
 name = "agentship-sandbox"
-version = "0.0.5"
+version = "0.0.6"
 description = "AgentShip sandboxes — run an agent's generated code outside its process: the runner contract, the isolation check, the run_python/run_shell tools, a conformance kit, and the subprocess and Docker/gVisor runners."
 readme = "README.md"
 requires-python = ">=3.13"
 license = "Apache-2.0"
 dependencies = [
-    "agentship-core==0.0.5",
+    "agentship-core==0.0.6",
 ]
 
 # Backend SDKs ride as extras, so `pip install agentship-sandbox` stays light and a user

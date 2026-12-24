@@ -21,7 +21,7 @@ they were written before the project cut tagged releases.
      finished (P02/P03/P04/P11 done 2026-08-28). From here on, an entry lands WITH its phase as a
      DoD gate. See the phase-number note at the bottom. -->
 
-## [Unreleased]
+## [0.0.6] — 2026-12-24
 
 ### Added
 - **Agent sandboxes: run an agent's generated code outside its process.** `agentship-sandbox`
