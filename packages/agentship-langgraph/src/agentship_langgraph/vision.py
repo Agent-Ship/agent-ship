@@ -75,6 +75,30 @@ def assert_vision_model(model: str) -> None:
         )
 
 
+def _as_chunk(message: Any) -> Any:
+    """A full message re-framed as a chunk — carrying EVERY field, since a dropped
+    tool call is a ReAct loop that never fires its tools."""
+    from langchain_core.messages import AIMessageChunk, BaseMessageChunk
+
+    if isinstance(message, BaseMessageChunk):
+        return message
+    carried = {
+        field: getattr(message, field)
+        for field in (
+            "content",
+            "additional_kwargs",
+            "response_metadata",
+            "id",
+            "name",
+            "tool_calls",
+            "invalid_tool_calls",
+            "usage_metadata",
+        )
+        if getattr(message, field, None) not in (None, [], {})
+    }
+    return AIMessageChunk(**carried)
+
+
 def _data_url(mime: str, data: bytes) -> str:
     """The provider-facing form of one image: bytes inlined as a base64 data URL.
 
@@ -188,46 +212,110 @@ class AssetResolvingChatModel(BaseChatModel):
         """Report the inner model's type so tracing/serialization attribute correctly."""
         return getattr(self.inner, "_llm_type", "asset-resolving-chat-model")
 
+    @property
+    def _identifying_params(self) -> dict:
+        """The inner model's parameterization — the wrapper adds no knobs of its own."""
+        return getattr(self.inner, "_identifying_params", {})
+
+    def _dict_for_compat(self) -> dict:
+        """The inner model's invocation dict, so cost/pricing see the real model id."""
+        inner = self.inner
+        if hasattr(inner, "_dict_for_compat"):
+            return inner._dict_for_compat()
+        return dict(getattr(inner, "_identifying_params", {}) or {})
+
     async def _resolve(self, messages: list[BaseMessage]) -> list[BaseMessage]:
         return [await _resolve_message(m) for m in messages]
 
+    def _unwrapped_inner(self, kwargs: dict) -> tuple[Any, dict]:
+        """The innermost real model plus the accumulated kwargs of every binding layer.
+
+        ``bind_tools`` wraps the provider model in runnable bindings; their kwargs must
+        travel into the model call even though the binding layer is skipped.
+        """
+        from langchain_core.runnables.base import RunnableBindingBase
+
+        target = self.inner
+        bound_kwargs: dict = {}
+        while isinstance(target, RunnableBindingBase):
+            bound_kwargs = {**target.kwargs, **bound_kwargs}
+            target = target.bound
+        return target, {**bound_kwargs, **kwargs}
+
     def _generate(self, messages, stop=None, run_manager=None, **kwargs) -> ChatResult:
         resolved = [_resolve_message_sync(m) for m in messages]
-        reply = self.inner.invoke(resolved, stop=stop, **kwargs)
+        target, call_kwargs = self._unwrapped_inner(kwargs)
+        # Private generate, not public invoke: the public path starts a nested model
+        # run, and every consumer of the run tree then sees this turn twice.
+        if hasattr(target, "_generate") and type(target)._generate is not BaseChatModel._generate:
+            return target._generate(resolved, stop=stop, run_manager=None, **call_kwargs)
+        reply = target.invoke(resolved, stop=stop, config={"callbacks": []}, **call_kwargs)
         return ChatResult(generations=[ChatGeneration(message=reply)])
 
     async def _agenerate(self, messages, stop=None, run_manager=None, **kwargs) -> ChatResult:
         resolved = await self._resolve(messages)
-        reply = await self.inner.ainvoke(resolved, stop=stop, **kwargs)
+        target, call_kwargs = self._unwrapped_inner(kwargs)
+        if hasattr(target, "_agenerate"):
+            return await target._agenerate(resolved, stop=stop, run_manager=None, **call_kwargs)
+        reply = await target.ainvoke(resolved, stop=stop, config={"callbacks": []}, **call_kwargs)
         return ChatResult(generations=[ChatGeneration(message=reply)])
 
+    def _stream(self, messages, stop=None, run_manager=None, **kwargs):
+        from langchain_core.outputs import ChatGenerationChunk
+
+        resolved = [_resolve_message_sync(m) for m in messages]
+        target, call_kwargs = self._unwrapped_inner(kwargs)
+        implemented = isinstance(target, BaseChatModel) and (
+            type(target)._stream is not BaseChatModel._stream
+        )
+        disabled = (
+            target._streaming_disabled(**{**call_kwargs, "stream": True})
+            if hasattr(target, "_streaming_disabled")
+            else not implemented
+        )
+        if implemented and not disabled:
+            yield from target._stream(resolved, stop=stop, run_manager=None, **call_kwargs)
+            return
+        result = target._generate(resolved, stop=stop, run_manager=None, **call_kwargs)
+        for generation in result.generations:
+            yield ChatGenerationChunk(message=_as_chunk(generation.message))
+
     async def _astream(self, messages, stop=None, run_manager=None, **kwargs):
-        from langchain_core.messages import AIMessageChunk, BaseMessageChunk
         from langchain_core.outputs import ChatGenerationChunk
 
         resolved = await self._resolve(messages)
-        async for chunk in self.inner.astream(resolved, stop=stop, **kwargs):
-            if not isinstance(chunk, BaseMessageChunk):
-                # A non-streaming inner model yields one whole message rather than chunks
-                # (fake models in tests, providers ignoring streaming=True). Re-framed as a
-                # chunk so the stream contract holds either way — carrying EVERY field across,
-                # because a tool call dropped here is a ReAct loop that never fires its tools.
-                carried = {
-                    field: getattr(chunk, field)
-                    for field in (
-                        "content",
-                        "additional_kwargs",
-                        "response_metadata",
-                        "id",
-                        "name",
-                        "tool_calls",
-                        "invalid_tool_calls",
-                        "usage_metadata",
-                    )
-                    if getattr(chunk, field, None) not in (None, [], {})
-                }
-                chunk = AIMessageChunk(**carried)
-            yield ChatGenerationChunk(message=chunk)
+        target, call_kwargs = self._unwrapped_inner(kwargs)
+
+        # "Implemented" is the override check, not ``_should_stream``: that method also
+        # requires a streaming callback handler or an explicit opt-in, neither of which
+        # exists on a private call — yet streaming is exactly what this path is for.
+        implemented = isinstance(target, BaseChatModel) and (
+            type(target)._astream is not BaseChatModel._astream
+            or type(target)._stream is not BaseChatModel._stream
+        )
+        disabled = (
+            target._streaming_disabled(**{**call_kwargs, "stream": True})
+            if hasattr(target, "_streaming_disabled")
+            else not implemented
+        )
+        if implemented and not disabled:
+            # The public ``astream`` would start a nested model run, and LangGraph then
+            # emits every token twice — once per run. The private stream keeps the
+            # provider call inside THIS run, so each token exists exactly once.
+            async for chunk in target._astream(
+                resolved, stop=stop, run_manager=None, **call_kwargs
+            ):
+                if isinstance(chunk, ChatGenerationChunk):
+                    yield chunk
+                else:
+                    yield ChatGenerationChunk(message=chunk)
+            return
+
+        # No stream implementation on the inner model: mirror the public fallback —
+        # one private generate, replayed as a single chunk.
+        result = await target._agenerate(resolved, stop=stop, run_manager=None, **call_kwargs)
+        for generation in result.generations:
+            yield ChatGenerationChunk(message=_as_chunk(generation.message))
 
     def bind_tools(self, tools, **kwargs):
         """Bind tools on the INNER model, then re-wrap, so tool-schema handling is unchanged."""

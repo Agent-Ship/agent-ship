@@ -21,6 +21,16 @@ they were written before the project cut tagged releases.
      finished (P02/P03/P04/P11 done 2026-08-28). From here on, an entry lands WITH its phase as a
      DoD gate. See the phase-number note at the bottom. -->
 
+## [Unreleased]
+
+### Fixed
+- **A streamed reply no longer repeats every token twice.** `AssetResolvingChatModel` (the
+  vision/image-asset wrapper added in 0.0.5) invoked the inner provider model's *public* stream,
+  which starts a nested chat-model run — so LangGraph emitted each token once per run and a
+  streamed answer read "I'veI've logged logged" end to end, voice replies included. The wrapper
+  now streams through the provider's own implementation inside its single run — unwrapping
+  tool-bindings while preserving their kwargs — so each token exists exactly once.
+
 ## [0.0.5] — 2026-12-23
 
 ### Fixed

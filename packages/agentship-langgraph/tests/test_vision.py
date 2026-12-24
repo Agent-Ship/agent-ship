@@ -198,3 +198,60 @@ async def test_streaming_turn_with_image(recording_model, sink) -> None:
         isinstance(b, dict) and str((b.get("image_url") or {}).get("url", "")).startswith("data:")
         for b in human.content
     )
+
+
+@pytest.mark.asyncio
+async def test_tool_bound_stream_emits_each_token_once() -> None:
+    """A token streamed through a tool-bound AssetResolvingChatModel reaches LangGraph once.
+
+    Regression: the wrapper called the inner model's PUBLIC stream, a nested model run, so
+    stream_mode="messages" emitted every token twice ("I'veI've logged logged") — into TTS.
+    """
+    from agentship_langgraph.vision import AssetResolvingChatModel
+    from langchain.agents import create_agent
+    from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
+    from langchain_core.messages import AIMessageChunk
+    from langchain_core.tools import tool
+
+    @tool
+    def noop(x: str) -> str:
+        """No-op tool."""
+        return x
+
+    class StreamingFake(GenericFakeChatModel):
+        def bind_tools(self, tools, **kwargs):
+            return self.bind(tools=tools, **kwargs)
+
+    fake = StreamingFake(messages=iter([AIMessageChunk(content="alpha beta gamma")]))
+    graph = create_agent(AssetResolvingChatModel(inner=fake), tools=[noop])
+    counts: dict[str, int] = {}
+    async for msg, _meta in graph.astream({"messages": [("user", "hi")]}, stream_mode="messages"):
+        text = msg.content if isinstance(msg.content, str) else ""
+        if text.strip():
+            counts[text] = counts.get(text, 0) + 1
+    assert counts == {"alpha": 1, "beta": 1, "gamma": 1}
+
+
+@pytest.mark.asyncio
+async def test_tool_bound_stream_preserves_bound_kwargs() -> None:
+    """Unwrapping a tool-bound inner model must carry the binding's kwargs into the call."""
+    from agentship_langgraph.vision import AssetResolvingChatModel
+    from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
+    from langchain_core.messages import AIMessageChunk
+    from langchain_core.outputs import ChatGenerationChunk
+
+    seen: list[dict] = []
+
+    class KwargRecordingFake(GenericFakeChatModel):
+        async def _astream(self, messages, stop=None, run_manager=None, **kwargs):
+            seen.append(dict(kwargs))
+            yield ChatGenerationChunk(message=AIMessageChunk(content="ok"))
+
+        def bind_tools(self, tools, **kwargs):
+            return self.bind(tools=tools, **kwargs)
+
+    wrapped = AssetResolvingChatModel(inner=KwargRecordingFake(messages=iter([])))
+    bound = wrapped.bind_tools([], strict=True)
+    chunks = [c async for c in bound.astream("hi")]
+    assert chunks and "tools" in seen[-1]
+    assert seen[-1].get("strict") is True
